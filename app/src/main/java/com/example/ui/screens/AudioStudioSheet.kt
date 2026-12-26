@@ -1,0 +1,667 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.audio.BassMode
+import com.example.audio.CompressorMode
+import com.example.audio.DSP_SOUND_PROFILES
+import com.example.audio.DspState
+import com.example.audio.DspTelemetry
+import com.example.audio.EQ_BAND_LABELS
+import com.example.audio.NativeDspBridge
+import com.example.audio.ReverbPreset
+import com.example.audio.SpatialMode
+import com.example.audio.TubeMode
+import com.example.audio.applyBassMode
+import com.example.audio.applyCompressorMode
+import com.example.audio.applyProfile
+import com.example.audio.applyReverbPreset
+import com.example.audio.applySpatialMode
+import com.example.audio.applyTubeMode
+import com.example.ui.MainViewModel
+import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.RoseAccent
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAccent
+import com.example.ui.theme.WarmAmber
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun AudioStudioDialog(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit
+) {
+    val dspState by viewModel.dspState.collectAsState()
+    var telemetry by remember { mutableStateOf(DspTelemetry()) }
+    var freqCurve by remember(dspState) { mutableStateOf(NativeDspBridge.computeFrequencyResponse(64)) }
+    var selectedSectionTab by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            telemetry = NativeDspBridge.readTelemetry()
+            delay(40L)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBackground)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag("audio_studio_dialog")
+        ) {
+            // Top Studio Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ObsidianSurface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("dsp_close_btn")) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close Audio Studio", tint = TextPrimary)
+                    }
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Equalizer, null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                            Text("C++17 Audio DSP Studio", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        }
+                        Text(
+                            text = if (NativeDspBridge.isAvailable()) "libisaidsp.so · 64-bit Biquads + 2x Tube + FFT" else "Native DSP unavailable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldBright
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = { viewModel.updateDsp { DspState() } },
+                        modifier = Modifier.testTag("dsp_reset_btn")
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset to SoundAlive+ default", tint = TextSecondary)
+                    }
+                    Switch(
+                        checked = !dspState.masterBypass,
+                        onCheckedChange = { enabled ->
+                            viewModel.updateDsp { it.copy(masterBypass = !enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.Black,
+                            checkedTrackColor = EmeraldPrimary
+                        ),
+                        modifier = Modifier.testTag("dsp_master_switch")
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Real-time C++ FFT Spectrum + Analytical Frequency Response Graph
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ObsidianCard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TelemetryBadge("PEAK", String.format(Locale.US, "%.1f dB", telemetry.peakDb), EmeraldBright)
+                                TelemetryBadge("RMS", String.format(Locale.US, "%.1f dB", telemetry.rmsDb), CyanAccent)
+                                TelemetryBadge("GR", String.format(Locale.US, "-%.1f dB", telemetry.gainReductionDb), WarmAmber)
+                                TelemetryBadge("PHASE", String.format(Locale.US, "%+.2f", telemetry.stereoCorrelation), VioletAccent)
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(144.dp)
+                                    .background(ObsidianBackground, RoundedCornerShape(12.dp))
+                                    .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val midY = h * 0.5f
+
+                                    // Grid lines (-12, 0, +12 dB)
+                                    drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * 0.2f), Offset(w, h * 0.2f), 1f)
+                                    drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, midY), Offset(w, midY), 1.5f)
+                                    drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * 0.8f), Offset(w, h * 0.8f), 1f)
+
+                                    // 32-band Live FFT Spectrum Bars
+                                    val bins = telemetry.spectrumBins
+                                    if (bins.isNotEmpty()) {
+                                        val barSlot = w / bins.size
+                                        val barW = (barSlot * 0.65f).coerceAtLeast(3f)
+                                        bins.forEachIndexed { idx, mag ->
+                                            val bh = (mag * h * 0.9f).coerceIn(2f, h)
+                                            val bx = idx * barSlot + (barSlot - barW) * 0.5f
+                                            drawRoundRect(
+                                                brush = Brush.verticalGradient(
+                                                    listOf(EmeraldBright.copy(alpha = 0.85f), EmeraldPrimary.copy(alpha = 0.28f))
+                                                ),
+                                                topLeft = Offset(bx, h - bh),
+                                                size = Size(barW, bh),
+                                                cornerRadius = CornerRadius(3f, 3f)
+                                            )
+                                        }
+                                    }
+
+                                    // 64-point Analytical C++ EQ Curve
+                                    if (freqCurve.size >= 2) {
+                                        val path = Path()
+                                        freqCurve.forEachIndexed { idx, db ->
+                                            val x = (idx.toFloat() / (freqCurve.size - 1)) * w
+                                            val normY = ((-db).coerceIn(-15f, 15f) + 15f) / 30f
+                                            val y = normY * h
+                                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                        }
+                                        drawPath(
+                                            path = path,
+                                            color = CyanAccent,
+                                            style = Stroke(width = 3f, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 14 Mastering Sound Profiles Carousel
+                item {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Mastering Profiles (${DSP_SOUND_PROFILES.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(DSP_SOUND_PROFILES, key = { it.id }) { profile ->
+                                val selected = dspState.profileId == profile.id && !dspState.masterBypass
+                                Surface(
+                                    onClick = { viewModel.updateDsp { it.applyProfile(profile) } },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) EmeraldPrimary.copy(alpha = 0.18f) else ObsidianCard,
+                                    modifier = Modifier
+                                        .width(196.dp)
+                                        .border(
+                                            1.dp,
+                                            if (selected) EmeraldPrimary else ObsidianBorder,
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .testTag("dsp_preset_${profile.id}")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = profile.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (selected) EmeraldBright else TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = profile.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Rack Tabs
+                item {
+                    val tabs = listOf("10-Band EQ", "Bass & Tube", "3D Stage & Hall", "Dynamics & Ears")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(tabs.size) { idx ->
+                            val selected = selectedSectionTab == idx
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedSectionTab = idx },
+                                label = { Text(tabs[idx]) },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EmeraldPrimary,
+                                    selectedLabelColor = Color.Black,
+                                    containerColor = ObsidianCard,
+                                    labelColor = TextPrimary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Active Rack Controls
+                item {
+                    when (selectedSectionTab) {
+                        0 -> EqAndFiltersRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        1 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        2 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        else -> DynamicsAndHearingRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryBadge(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Text(value, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = color)
+    }
+}
+
+@Composable
+private fun EqAndFiltersRack(
+    dspState: DspState,
+    onUpdate: ((DspState) -> DspState) -> Unit
+) {
+    StudioRackCard(
+        title = "10-Band Parametric Equalizer & Filters",
+        enabled = dspState.eqEnabled,
+        onToggle = { enabled -> onUpdate { it.copy(eqEnabled = enabled) } }
+    ) {
+        DspSliderRow("Input Trim", dspState.inputGainDb, -12f..12f, "dB") { v ->
+            onUpdate { it.copy(inputGainDb = v) }
+        }
+        DspSliderRow("Output Master", dspState.outputGainDb, -12f..12f, "dB") { v ->
+            onUpdate { it.copy(outputGainDb = v) }
+        }
+        Spacer(Modifier.height(6.dp))
+        EQ_BAND_LABELS.forEachIndexed { idx, label ->
+            val gain = dspState.eqGainsDb.getOrElse(idx) { 0f }
+            DspSliderRow("$label Hz", gain, -12f..12f, "dB") { v ->
+                onUpdate { cur ->
+                    val next = cur.eqGainsDb.toMutableList()
+                    while (next.size < 10) next.add(0f)
+                    next[idx] = (v * 2f).roundToInt() / 2f
+                    cur.copy(eqGainsDb = next, profileId = "custom")
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Subsonic 24 Hz High-Pass", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Switch(
+                checked = dspState.hpfEnabled,
+                onCheckedChange = { e -> onUpdate { it.copy(hpfEnabled = e) } },
+                colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BassAndTubeRack(
+    dspState: DspState,
+    onUpdate: ((DspState) -> DspState) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StudioRackCard(
+            title = "Sub-Harmonic Bass Engine",
+            enabled = dspState.bassEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(bassEnabled = enabled) } }
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(BassMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.bassMode == mode,
+                        onClick = { onUpdate { it.applyBassMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmAmber,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Bass Intensity", dspState.bassIntensity, 0f..100f, "%") { v ->
+                onUpdate { it.copy(bassIntensity = v) }
+            }
+            DspSliderRow("Cutoff Freq", dspState.bassFreqHz, 35f..120f, "Hz") { v ->
+                onUpdate { it.copy(bassFreqHz = v) }
+            }
+            DspSliderRow("Sub Harmonic Exciter", dspState.bassHarmonics, 0f..100f, "%") { v ->
+                onUpdate { it.copy(bassHarmonics = v) }
+            }
+        }
+
+        StudioRackCard(
+            title = "2x Oversampled Vacuum Tube Stage",
+            enabled = dspState.tubeEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(tubeEnabled = enabled) } }
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(TubeMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.tubeMode == mode,
+                        onClick = { onUpdate { it.applyTubeMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = RoseAccent,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Tube Drive", dspState.tubeDrive, 0f..100f, "%") { v ->
+                onUpdate { it.copy(tubeDrive = v) }
+            }
+            DspSliderRow("Even/Odd Warmth", dspState.tubeOddEvenMix, 0f..100f, "%") { v ->
+                onUpdate { it.copy(tubeOddEvenMix = v) }
+            }
+            DspSliderRow("Wet / Dry Blend", dspState.tubeBlend, 0f..100f, "%") { v ->
+                onUpdate { it.copy(tubeBlend = v) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpatialAndReverbRack(
+    dspState: DspState,
+    onUpdate: ((DspState) -> DspState) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StudioRackCard(
+            title = "3D Spatial Soundstage & <100Hz Sub Split",
+            enabled = dspState.spatialEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(spatialEnabled = enabled) } }
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SpatialMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.spatialMode == mode,
+                        onClick = { onUpdate { it.applySpatialMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanAccent,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Stereo Width", dspState.spatialWidth, 0f..100f, "%") { v ->
+                onUpdate { it.copy(spatialWidth = v) }
+            }
+            DspSliderRow("Binaural Crossfeed", dspState.spatialCrossfeed, 0f..100f, "%") { v ->
+                onUpdate { it.copy(spatialCrossfeed = v) }
+            }
+            DspSliderRow("Theater <100Hz Sub Split", dspState.theaterSubSeparation, 0f..100f, "%") { v ->
+                onUpdate { it.copy(theaterSubSeparation = v) }
+            }
+            DspSliderRow("Vocal & Air Clarity", dspState.instrumentClarity, 0f..100f, "%") { v ->
+                onUpdate { it.copy(instrumentClarity = v) }
+            }
+        }
+
+        StudioRackCard(
+            title = "Concert Hall Algorithmic Reverb",
+            enabled = dspState.reverbEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(reverbEnabled = enabled) } }
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ReverbPreset.entries) { preset ->
+                    FilterChip(
+                        selected = dspState.reverbPreset == preset,
+                        onClick = { onUpdate { it.applyReverbPreset(preset) } },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VioletAccent,
+                            selectedLabelColor = Color.White,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Room Size", dspState.reverbRoomSize, 10f..100f, "%") { v ->
+                onUpdate { it.copy(reverbRoomSize = v) }
+            }
+            DspSliderRow("Wet Reverb Mix", dspState.reverbMix, 0f..60f, "%") { v ->
+                onUpdate { it.copy(reverbMix = v) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicsAndHearingRack(
+    dspState: DspState,
+    onUpdate: ((DspState) -> DspState) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StudioRackCard(
+            title = "Soft-Knee Dynamics Compressor",
+            enabled = dspState.compressorEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(compressorEnabled = enabled) } }
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(CompressorMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.compressorMode == mode,
+                        onClick = { onUpdate { it.applyCompressorMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldPrimary,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Threshold", dspState.compThresholdDb, -36f..-4f, "dB") { v ->
+                onUpdate { it.copy(compThresholdDb = v) }
+            }
+            DspSliderRow("Ratio", dspState.compRatio, 1.2f..10f, ":1") { v ->
+                onUpdate { it.copy(compRatio = v) }
+            }
+            DspSliderRow("Makeup Gain", dspState.compMakeupDb, 0f..10f, "dB") { v ->
+                onUpdate { it.copy(compMakeupDb = v) }
+            }
+        }
+
+        StudioRackCard(
+            title = "Lookahead True-Peak Limiter",
+            enabled = dspState.limiterEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(limiterEnabled = enabled) } }
+        ) {
+            DspSliderRow("True-Peak Ceiling", dspState.limiterCeilingDb, -3f..-0.1f, "dBTP") { v ->
+                onUpdate { it.copy(limiterCeilingDb = v) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioRackCard(
+    title: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DspSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    unit: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(
+                text = String.format(Locale.US, "%.1f %s", value, unit),
+                style = MaterialTheme.typography.labelSmall,
+                color = EmeraldBright
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = TextPrimary,
+                activeTrackColor = EmeraldPrimary,
+                inactiveTrackColor = ObsidianElevated
+            )
+        )
+    }
+}

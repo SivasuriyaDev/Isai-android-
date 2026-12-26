@@ -1,0 +1,63 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import com.example.audio.NativeDspBridge
+import com.example.audio.PlaybackController
+import com.example.data.JioSaavnService
+import com.example.data.MusicRepository
+import com.example.data.OfflineDownloadManager
+import com.example.data.SpotifyPlaylistService
+import com.example.data.local.DspPreferencesStore
+import com.example.data.local.IsaiDatabase
+
+class AppContainer(context: Context) {
+    val database: IsaiDatabase by lazy {
+        Room.databaseBuilder(context, IsaiDatabase::class.java, "isai_db")
+            .fallbackToDestructiveMigration(true)
+            .build()
+    }
+
+    val dao by lazy { database.isaiDao() }
+
+    val dspPreferencesStore by lazy { DspPreferencesStore(context) }
+
+    val jioSaavnService by lazy { JioSaavnService() }
+
+    val spotifyPlaylistService by lazy { SpotifyPlaylistService() }
+
+    val offlineDownloadManager by lazy {
+        OfflineDownloadManager(context, dao, jioSaavnService)
+    }
+
+    val musicRepository by lazy {
+        MusicRepository(
+            context = context,
+            dao = dao,
+            jioSaavnService = jioSaavnService,
+            spotifyService = spotifyPlaylistService,
+            offlineManager = offlineDownloadManager
+        )
+    }
+
+    val playbackController by lazy {
+        PlaybackController(
+            context = context,
+            repository = musicRepository,
+            prefsStore = dspPreferencesStore
+        )
+    }
+}
+
+class IsaiStreamApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        // Ensure native C++ DSP engine handle is initialized early
+        NativeDspBridge.isAvailable()
+    }
+}

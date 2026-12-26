@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">IsaiStream</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_library">Your Library</string>
+    <string name="dsp_studio_title">C++ Audio DSP Studio</string>
+</resources>

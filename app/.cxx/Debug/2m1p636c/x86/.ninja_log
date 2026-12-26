@@ -1,0 +1,4 @@
+# ninja log v6
+3	1554	1798305403910652109	CMakeFiles/isaidsp.dir/jni_bridge.cpp.o	81ed08c08a986cb2
+1	2063	1798305403909496471	CMakeFiles/isaidsp.dir/dsp_engine.cpp.o	2bc833e92f3ceda1
+2063	2097	1798305405971158306	/app/applet/app/build/intermediates/cxx/Debug/2m1p636c/obj/x86/libisaidsp.so	2b13b0109db4b7c
