@@ -1,3 +1,0 @@
-/app/applet/app/.cxx/Debug/2m1p636c/x86_64/CMakeFiles/isaidsp.dir
-/app/applet/app/.cxx/Debug/2m1p636c/x86_64/CMakeFiles/edit_cache.dir
-/app/applet/app/.cxx/Debug/2m1p636c/x86_64/CMakeFiles/rebuild_cache.dir

@@ -71,6 +71,9 @@ class MainViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _searchLanguage = MutableStateFlow("all")
+    val searchLanguage: StateFlow<String> = _searchLanguage.asStateFlow()
+
     private val _searchResults = MutableStateFlow<List<Song>>(emptyList())
     val searchResults: StateFlow<List<Song>> = _searchResults.asStateFlow()
 
@@ -182,6 +185,13 @@ class MainViewModel(
         }
     }
 
+    fun deleteOfflinePlaylist(playlistId: String, playlistName: String) {
+        viewModelScope.launch {
+            repository.offlineManager.deleteOfflinePlaylist(playlistId)
+            notify("Removed \"$playlistName\" from offline downloads")
+        }
+    }
+
     fun clearAllOfflineDownloads() {
         viewModelScope.launch {
             repository.offlineManager.clearAllDownloads()
@@ -190,6 +200,16 @@ class MainViewModel(
     }
 
     // Search
+    fun updateSearchLanguage(lang: String) {
+        val normalized = lang.trim().lowercase().ifBlank { "all" }
+        if (_searchLanguage.value == normalized) return
+        _searchLanguage.value = normalized
+        val q = _searchQuery.value
+        if (q.isNotBlank()) {
+            updateSearchQuery(q, immediate = true)
+        }
+    }
+
     fun updateSearchQuery(q: String, immediate: Boolean = false) {
         _searchQuery.value = q
         searchJob?.cancel()
@@ -198,10 +218,11 @@ class MainViewModel(
             _isSearching.value = false
             return
         }
+        val lang = _searchLanguage.value
         searchJob = viewModelScope.launch {
             if (!immediate) delay(300L)
             _isSearching.value = true
-            val found = repository.searchTamilSongs(q, 32)
+            val found = repository.searchSongs(q, lang, 32)
             _searchResults.value = found
             _isSearching.value = false
         }
@@ -209,10 +230,18 @@ class MainViewModel(
 
     fun saveSearchAsPlaylist(query: String, tracks: List<Song>) {
         if (tracks.isEmpty()) return
+        val langLabel = when (_searchLanguage.value) {
+            "tamil" -> "Tamil Mix"
+            "malayalam" -> "Malayalam Mix"
+            "telugu" -> "Telugu Mix"
+            "kannada" -> "Kannada Mix"
+            "english" -> "English Mix"
+            else -> "Isai Mix"
+        }
         viewModelScope.launch {
             val pl = repository.createCustomPlaylist(
-                name = "${query.trim().replaceFirstChar { it.uppercase() }} · Tamil Mix",
-                description = "Saved from IsaiStream search results.",
+                name = "${query.trim().replaceFirstChar { it.uppercase() }} · $langLabel",
+                description = "Saved from Isai search results.",
                 initialSongs = tracks
             )
             notify("Saved \"${pl.name}\" to Your Library")
@@ -236,7 +265,12 @@ class MainViewModel(
                 isSpotifyMatched = true,
                 spotifyPlaylistId = dir.spotifyPlaylistId,
                 spotifyUrl = "https://open.spotify.com/playlist/${dir.spotifyPlaylistId}",
-                songs = TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12)
+                sourceNote = "Syncing Spotify ${dir.language} tracks...",
+                songs = if (dir.language.equals("Tamil", ignoreCase = true)) {
+                    TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12)
+                } else {
+                    emptyList()
+                }
             )
         }
         viewModelScope.launch {

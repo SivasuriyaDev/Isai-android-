@@ -36,6 +36,7 @@ class MusicRepository(
     private val context: Context,
     private val dao: IsaiDao,
     val jioSaavnService: JioSaavnService,
+    val gaanaService: GaanaService,
     val spotifyService: SpotifyPlaylistService,
     val offlineManager: OfflineDownloadManager
 ) {
@@ -65,7 +66,7 @@ class MusicRepository(
         list.mapNotNull { it.toSong() }
     }
 
-    val directoryItems: List<SpotifyDirectoryItem> = TamilCatalogData.SPOTIFY_TAMIL_DIRECTORY
+    val directoryItems: List<SpotifyDirectoryItem> = TamilCatalogData.SPOTIFY_DIRECTORY
 
     private val directoryCache = HashMap<String, Playlist>()
 
@@ -123,48 +124,70 @@ class MusicRepository(
         }
     }
 
-    suspend fun searchTamilSongs(query: String, limit: Int = 28): List<Song> {
+    suspend fun searchTamilSongs(query: String, limit: Int = 28): List<Song> =
+        searchSongs(query = query, languageFilter = "tamil", limit = limit)
+
+    suspend fun searchSongs(
+        query: String,
+        languageFilter: String = "all",
+        limit: Int = 32
+    ): List<Song> {
         val clean = query.trim()
-        if (clean.isEmpty()) return _featuredSongs.value.take(limit)
+        val reqLang = languageFilter.trim().lowercase(Locale.US).ifBlank { "all" }
+        if (clean.isEmpty()) {
+            return if (reqLang == "all" || reqLang == "tamil") _featuredSongs.value.take(limit) else emptyList()
+        }
 
         val qLower = clean.lowercase(Locale.US)
         val localMatches = _songPool.value.filter { song ->
-            "${song.title} ${song.artist} ${song.album} ${song.composer} ${song.mood.label}"
+            val langOk = reqLang == "all" || song.language.equals(reqLang, ignoreCase = true)
+            langOk && "${song.title} ${song.artist} ${song.album} ${song.composer} ${song.mood.label}"
                 .lowercase(Locale.US).contains(qLower)
         }
 
-        val liveMatches = runCatching { jioSaavnService.searchTamilSongs(clean, limit) }
+        val liveMatches = runCatching { jioSaavnService.searchSongs(clean, reqLang, limit) }
             .getOrDefault(emptyList())
 
-        val combined = TamilMatching.deduplicateSongs(liveMatches + localMatches)
+        val combined = if (liveMatches.size >= 8) {
+            TamilMatching.deduplicateSongs(liveMatches + localMatches)
+        } else {
+            val gaanaMatches = runCatching { gaanaService.searchSongs(clean, reqLang, limit) }
+                .getOrDefault(emptyList())
+            TamilMatching.deduplicateSongs(liveMatches + gaanaMatches + localMatches)
+        }
         if (combined.isNotEmpty()) return combined.take(limit)
 
         val tokens = qLower.split(Regex("\\s+")).filter { it.length >= 3 }
         if (tokens.isNotEmpty()) {
             val fuzzy = _songPool.value.filter { s ->
+                val langOk = reqLang == "all" || s.language.equals(reqLang, ignoreCase = true)
                 val hay = "${s.title} ${s.artist} ${s.album} ${s.composer}".lowercase(Locale.US)
-                tokens.any { hay.contains(it) }
+                langOk && tokens.any { hay.contains(it) }
             }
             if (fuzzy.isNotEmpty()) return fuzzy.take(limit)
         }
-        return TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12)
+        return if (reqLang == "tamil") TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12) else emptyList()
     }
 
     suspend fun loadDirectoryPlaylist(dirId: String): Playlist? {
         directoryCache[dirId]?.let { return it }
         val item = directoryItems.firstOrNull { it.id == dirId } ?: return null
+        val itemLang = item.language.trim().lowercase(Locale.US).ifBlank { "tamil" }
 
         val extracted = spotifyService.fetchEmbedPlaylist(
             spotifyPlaylistId = item.spotifyPlaylistId,
             fallbackAlbumName = item.name,
-            fallbackCoverUrl = item.coverUrl
+            fallbackCoverUrl = item.coverUrl,
+            language = itemLang
         )
 
         val songs = when {
             extracted != null && extracted.tracks.isNotEmpty() -> extracted.tracks
             else -> {
-                val searched = searchTamilSongs(item.searchQuery, 26)
-                searched.ifEmpty { TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(20) }
+                val searched = searchSongs(item.searchQuery, itemLang, 26)
+                if (searched.isNotEmpty()) searched
+                else if (itemLang == "tamil") TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(20)
+                else emptyList()
             }
         }
 
@@ -178,7 +201,7 @@ class MusicRepository(
             isSpotifyMatched = true,
             spotifyPlaylistId = item.spotifyPlaylistId,
             spotifyUrl = "https://open.spotify.com/playlist/${item.spotifyPlaylistId}",
-            sourceNote = "${songs.size} tracks · Spotify Tamil Catalog",
+            sourceNote = "${songs.size} tracks · Spotify ${item.language} Catalog",
             songs = songs
         )
         directoryCache[dirId] = pl
@@ -268,65 +291,106 @@ class MusicRepository(
             return song.copy(
                 streamUrl = offlineUri,
                 sourceType = "offline-download",
-                sourceLabel = "Offline High Quality"
+                sourceLabel = "Offline High Quality",
+                isPreview = false
             )
         }
 
-        // 2. Keep already valid local SAF or file URI or cached valid HTTPS stream if not forceRefresh
+        // 2. Keep already valid local SAF or file URI or cached valid non-preview HTTPS stream
         if (!forceRefresh && (song.streamUrl.startsWith("content://") || song.streamUrl.startsWith("file://"))) {
-            return song
+            return song.copy(isPreview = false)
         }
-        if (!forceRefresh && song.streamUrl.startsWith("https://") && !song.isPreview) {
+        if (!forceRefresh && song.streamUrl.startsWith("https://") && !song.isPreview && !TamilMatching.isPreviewAudioUrl(song.streamUrl)) {
             return song
         }
 
         val matchKey = offlineManager.buildTrackKey(song)
         if (!forceRefresh) {
             val cached = dao.getCachedStream(matchKey)
-            // Cache streams for up to 12 hours
-            if (cached != null && (System.currentTimeMillis() - cached.cachedAt) < 12 * 3600_000L) {
-                return song.copy(
-                    streamUrl = cached.streamUrl,
-                    bitrateLabel = cached.audioFormat,
-                    imageUrl = TamilMatching.preferTrackArtwork(song.imageUrl, cached.artworkUrl),
-                    durationSec = cached.durationSec ?: song.durationSec,
-                    sourceType = "jiosaavn-aac",
-                    sourceLabel = "High Quality Audio"
-                )
+            if (cached != null && !TamilMatching.isPreviewAudioUrl(cached.streamUrl)) {
+                val isGaanaHls = cached.streamUrl.contains(".m3u8", ignoreCase = true) ||
+                    cached.audioFormat.contains("HLS", ignoreCase = true)
+                val maxAgeMs = if (isGaanaHls) 90 * 60_000L else 12 * 3600_000L
+                if ((System.currentTimeMillis() - cached.cachedAt) < maxAgeMs) {
+                    return song.copy(
+                        streamUrl = cached.streamUrl,
+                        bitrateLabel = cached.audioFormat,
+                        imageUrl = TamilMatching.preferTrackArtwork(song.imageUrl, cached.artworkUrl),
+                        durationSec = cached.durationSec ?: song.durationSec,
+                        sourceType = if (isGaanaHls) "gaana-hls" else "jiosaavn-aac",
+                        sourceLabel = if (isGaanaHls) "Gaana · Full Audio" else "JioSaavn · Full Audio",
+                        isPreview = false
+                    )
+                }
             }
         }
 
-        // 3. Resolve live via JioSaavn DES-ECB 320kbps engine
-        val resolved = jioSaavnService.resolveSongAudio(
+        // 3. Resolve live full audio via JioSaavn DES-ECB 320kbps engine (primary)
+        val jioResolved = jioSaavnService.resolveSongAudio(
             title = song.title,
             artist = song.artist,
             album = song.album,
+            targetLanguage = song.language,
             forceRefresh = forceRefresh
         )
 
-        if (resolved.found && resolved.streamUrl.isNotBlank()) {
-            val bestArt = TamilMatching.preferTrackArtwork(song.imageUrl, resolved.artwork)
+        if (jioResolved.found && jioResolved.streamUrl.isNotBlank() && !jioResolved.isPreview && !TamilMatching.isPreviewAudioUrl(jioResolved.streamUrl)) {
+            val bestArt = TamilMatching.preferTrackArtwork(song.imageUrl, jioResolved.artwork)
             dao.upsertCachedStream(
                 CachedStreamEntity(
                     matchKey = matchKey,
-                    streamUrl = resolved.streamUrl,
-                    audioFormat = resolved.audioFormat,
+                    streamUrl = jioResolved.streamUrl,
+                    audioFormat = jioResolved.audioFormat,
                     artworkUrl = bestArt,
-                    durationSec = resolved.durationSec,
+                    durationSec = jioResolved.durationSec,
                     cachedAt = System.currentTimeMillis()
                 )
             )
             return song.copy(
-                streamUrl = resolved.streamUrl,
-                bitrateLabel = resolved.audioFormat,
+                streamUrl = jioResolved.streamUrl,
+                bitrateLabel = jioResolved.audioFormat,
                 imageUrl = bestArt,
-                durationSec = resolved.durationSec ?: song.durationSec,
+                durationSec = jioResolved.durationSec ?: song.durationSec,
                 sourceType = "jiosaavn-aac",
-                sourceLabel = "High Quality Audio"
+                sourceLabel = "JioSaavn · Full Audio",
+                isPreview = false
             )
         }
 
-        return song
+        // 4. Fallback to Gaana full-length HLS engine (AES-128-CBC)
+        val gaanaResolved = gaanaService.resolveSongAudio(
+            title = song.title,
+            artist = song.artist,
+            album = song.album,
+            targetLanguage = song.language,
+            forceRefresh = forceRefresh
+        )
+
+        if (gaanaResolved.found && gaanaResolved.streamUrl.isNotBlank() && !TamilMatching.isPreviewAudioUrl(gaanaResolved.streamUrl)) {
+            val bestArt = TamilMatching.preferTrackArtwork(song.imageUrl, gaanaResolved.artwork)
+            dao.upsertCachedStream(
+                CachedStreamEntity(
+                    matchKey = matchKey,
+                    streamUrl = gaanaResolved.streamUrl,
+                    audioFormat = gaanaResolved.audioFormat,
+                    artworkUrl = bestArt,
+                    durationSec = gaanaResolved.durationSec,
+                    cachedAt = System.currentTimeMillis()
+                )
+            )
+            return song.copy(
+                streamUrl = gaanaResolved.streamUrl,
+                bitrateLabel = gaanaResolved.audioFormat,
+                imageUrl = bestArt,
+                durationSec = gaanaResolved.durationSec ?: song.durationSec,
+                sourceType = "gaana-hls",
+                sourceLabel = "Gaana · Full Audio",
+                isPreview = false
+            )
+        }
+
+        // Never fall back to 30s previews; return unresolved cleanly
+        return song.copy(streamUrl = "", previewUrl = "", isPreview = false)
     }
 
     suspend fun toggleLike(song: Song, currentlyLiked: Boolean) {
@@ -345,7 +409,7 @@ class MusicRepository(
         val pl = Playlist(
             id = "custom-${System.currentTimeMillis()}",
             name = name.trim().ifBlank { "My Tamil Mix" },
-            description = description.trim().ifBlank { "Custom Tamil playlist created in IsaiStream." },
+            description = description.trim().ifBlank { "Custom Tamil playlist created in Isai." },
             coverUrl = initialSongs.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl ?: TamilCatalogData.COVER_TRENDING,
             accentColor = 0xFF1DB954L,
             isAuto = false,

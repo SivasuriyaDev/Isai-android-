@@ -2,6 +2,7 @@ package com.example.data
 
 import android.util.Base64
 import com.example.model.Song
+import com.example.model.TamilMood
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -33,13 +34,15 @@ data class ResolvedAudioResult(
     val streamUrl: String = "",
     val durationSec: Int? = null,
     val audioFormat: String = "320 kbps AAC",
-    val artwork: String? = null
+    val artwork: String? = null,
+    val isPreview: Boolean = false
 )
 
 class JioSaavnService {
 
     companion object {
         private const val DES_KEY = "38346591"
+        private val SUPPORTED_LANGUAGES = setOf("tamil", "malayalam", "telugu", "kannada", "english")
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
@@ -121,7 +124,22 @@ class JioSaavnService {
         return TamilMatching.cleanSpotifyTrackTitle(title)
             .replace(Regex("""\s*\(\s*from\s+[^)]+\)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*\[\s*from\s+[^\]]+\]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*\(\s*(?:tamil|telugu|hindi|malayalam|kannada|original motion picture soundtrack|soundtrack|single|film version)\s*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\(\s*(?:tamil|telugu|hindi|malayalam|kannada|english|original motion picture soundtrack|soundtrack|single|film version)\s*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    fun cleanBaseTitle(title: String): String {
+        return TamilMatching.cleanBaseTrackTitle(title)
+            .replace(Regex("""\s*-\s*[^a-zA-Z0-9\s].*$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun compactInitials(text: String): String {
+        // Turns "G. V. Prakash" -> "GV Prakash", matching "G.V. Prakash Kumar" cleanly
+        return text.replace(Regex("""\b([A-Za-z])\.\s*(?=[A-Za-z]\b)"""), "$1")
+            .replace(".", " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }
@@ -135,7 +153,7 @@ class JioSaavnService {
     fun isGenericPlaylistAlbum(album: String?): Boolean {
         if (album.isNullOrBlank()) return true
         return Regex(
-            """\b(spotify|playlist|hot hits|all out|trending|top \d+|best of|essential|mix|hits|kollywood|romance|melody|party|retro|90s|2000s|2010s|tamil songs)\b""",
+            """\b(spotify|playlist|hot hits|all out|trending|top \d+|best of|essential|mix|hits|kollywood|mollywood|tollywood|sandalwood|romance|melody|party|retro|90s|2000s|2010s|tamil songs|malayalam songs|telugu songs|kannada songs)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(album)
     }
@@ -143,64 +161,100 @@ class JioSaavnService {
     fun scoreCandidate(
         cand: JioSaavnSearchCandidate,
         targetTitle: String,
-        targetArtist: String = ""
+        targetArtist: String = "",
+        targetLanguage: String? = null
     ): Int {
         val cleanTarget = cleanJioSaavnTitle(targetTitle).ifBlank { targetTitle.trim() }
+        val baseTarget = cleanBaseTitle(targetTitle).ifBlank { cleanTarget }
         val normTargetTitle = TamilMatching.normalizeTransliteratedText(cleanTarget)
-        val normCandTitle = TamilMatching.normalizeTransliteratedText(cleanJioSaavnTitle(cand.title))
+        val normBaseTargetTitle = TamilMatching.normalizeTransliteratedText(baseTarget).ifBlank { normTargetTitle }
+
+        val cleanCand = cleanJioSaavnTitle(cand.title).ifBlank { cand.title.trim() }
+        val baseCand = cleanBaseTitle(cand.title).ifBlank { cleanCand }
+        val normCandTitle = TamilMatching.normalizeTransliteratedText(cleanCand)
+        val normBaseCandTitle = TamilMatching.normalizeTransliteratedText(baseCand).ifBlank { normCandTitle }
         val normRawCandTitle = TamilMatching.normalizeTransliteratedText(TamilMatching.decodeHtmlEntities(cand.title))
 
         if (normTargetTitle.isBlank() || normCandTitle.isBlank()) return -1
 
         val langLower = cand.language.trim().lowercase(Locale.US)
-        if (langLower.isNotBlank() && langLower != "tamil") return -1
+        val reqLang = targetLanguage?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it != "all" }
+        if (reqLang != null) {
+            if (reqLang == "english") {
+                if (langLower != "english") return -1
+            } else if (reqLang in SUPPORTED_LANGUAGES) {
+                if (langLower.isNotBlank() && langLower != reqLang) return -1
+            } else {
+                if (langLower.isNotBlank() && langLower !in SUPPORTED_LANGUAGES) return -1
+            }
+        } else {
+            if (langLower.isNotBlank() && langLower !in SUPPORTED_LANGUAGES) return -1
+        }
         if (cand.durationSec != null && cand.durationSec < 45) return -1
 
         val targetLower = targetTitle.lowercase(Locale.US)
         val candMetaLower = "${cand.title} ${cand.album}".lowercase(Locale.US)
-        val isVariantTarget = Regex("""\b(lofi|lo-fi|cover|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|drill|whistle)\b""").containsMatchIn(targetLower)
-        val isVariantCand = Regex("""\b(lofi|lo-fi|cover|tribute|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|drill|ringtone|afropop|piano\s*film)\b""").containsMatchIn(candMetaLower)
+        val isVariantTarget = Regex("""\b(lofi|lo-fi|cover|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|drill|whistle|acoustic)\b""").containsMatchIn(targetLower)
+        val isVariantCand = Regex("""\b(lofi|lo-fi|cover|tribute|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|drill|ringtone|afropop|sped\s*up|nightcore|8d|piano\s*film)\b""").containsMatchIn(candMetaLower)
         if (!isVariantTarget && isVariantCand) return -1
 
-        val titleScore = when {
-            normCandTitle == normTargetTitle || normRawCandTitle == normTargetTitle -> 70
-            minOf(normTargetTitle.length, normCandTitle.length) >= 5 &&
-                kotlin.math.abs(normTargetTitle.length - normCandTitle.length) <= 2 &&
-                (normCandTitle.startsWith(normTargetTitle) || normTargetTitle.startsWith(normCandTitle)) -> 62
-            normTargetTitle.length >= 4 &&
-                (normCandTitle.startsWith("$normTargetTitle ") || normCandTitle.contains(" $normTargetTitle")) -> 50
-            else -> {
-                val targetWords = normTargetTitle.split(" ").filter { it.length >= 2 }
-                if (targetWords.isEmpty()) return -1
-                val candWords = normCandTitle.split(" ").filter { it.length >= 2 }.toSet()
-                val overlap = targetWords.count { it in candWords }
-                val ratio = overlap.toDouble() / targetWords.size.toDouble()
-                if (ratio < 0.72) return -1
-                (ratio * 42).toInt()
+        val bestTitleTargetVariants = listOf(normTargetTitle, normBaseTargetTitle).distinct().filter { it.isNotBlank() }
+        val bestCandVariants = listOf(normCandTitle, normBaseCandTitle, normRawCandTitle).distinct().filter { it.isNotBlank() }
+
+        var titleScore = -1
+        for (nt in bestTitleTargetVariants) {
+            for (nc in bestCandVariants) {
+                val s = when {
+                    nc == nt -> if (nt == normTargetTitle && nc == normCandTitle) 70 else 66
+                    minOf(nt.length, nc.length) >= 5 &&
+                        kotlin.math.abs(nt.length - nc.length) <= 2 &&
+                        (nc.startsWith(nt) || nt.startsWith(nc)) -> 62
+                    nt.length >= 4 && (nc.startsWith("$nt ") || nc.contains(" $nt")) -> 52
+                    else -> {
+                        val targetWords = nt.split(" ").filter { it.length >= 2 }
+                        if (targetWords.isEmpty()) -1
+                        else {
+                            val candWords = nc.split(" ").filter { it.length >= 2 }.toSet()
+                            val overlap = targetWords.count { it in candWords }
+                            val ratio = overlap.toDouble() / targetWords.size.toDouble()
+                            if (ratio >= 0.72) (ratio * 44).toInt() else -1
+                        }
+                    }
+                }
+                if (s > titleScore) titleScore = s
             }
         }
+        if (titleScore < 0) return -1
 
         var artistScore = 0
         val targetArtists = targetArtist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\|", RegexOption.IGNORE_CASE))
-            .map { TamilMatching.normalizeTransliteratedText(it.trim()) }
+            .map { TamilMatching.normalizeTransliteratedText(compactInitials(it.trim())) }
             .filter { it.length >= 3 }
-        val normCandArtist = TamilMatching.normalizeTransliteratedText(listOf(cand.artists, cand.music).filter { it.isNotBlank() }.joinToString(", "))
+        val normCandArtist = TamilMatching.normalizeTransliteratedText(
+            compactInitials(listOf(cand.artists, cand.music).filter { it.isNotBlank() }.joinToString(", "))
+        )
 
         if (targetArtists.isNotEmpty() && normCandArtist.isNotBlank()) {
             val hasArtistMatch = targetArtists.any { ta ->
                 normCandArtist.contains(ta) || ta.contains(normCandArtist) ||
-                    ta.split(" ").filter { it.length >= 4 }.any { normCandArtist.contains(it) }
+                    ta.split(" ").filter { it.length >= 4 }.any { normCandArtist.contains(it) } ||
+                    ta.replace(" ", "").let { compact -> compact.length >= 5 && normCandArtist.replace(" ", "").contains(compact) }
             }
             if (hasArtistMatch) {
                 artistScore = 30
-            } else if (titleScore >= 70 && (normTargetTitle.contains(" ") || normTargetTitle.length >= 8)) {
+            } else if (titleScore >= 66 && (normBaseTargetTitle.contains(" ") || normBaseTargetTitle.length >= 8)) {
                 artistScore = 0
             } else {
                 return -1
             }
         }
 
-        return titleScore + artistScore + if (langLower == "tamil") 10 else 0
+        val langBonus = when {
+            reqLang != null && langLower == reqLang -> 15
+            langLower == "tamil" -> 10
+            else -> 0
+        }
+        return titleScore + artistScore + langBonus
     }
 
     suspend fun searchRawCandidates(query: String, limit: Int = 15): List<JioSaavnSearchCandidate> =
@@ -280,11 +334,24 @@ class JioSaavnService {
         }
     }
 
-    suspend fun searchTamilSongs(query: String, limit: Int = 24): List<Song> {
+    suspend fun searchTamilSongs(query: String, limit: Int = 24): List<Song> =
+        searchSongs(query = query, languageFilter = "tamil", limit = limit)
+
+    suspend fun searchSongs(
+        query: String,
+        languageFilter: String = "all",
+        limit: Int = 28
+    ): List<Song> {
+        val reqLang = languageFilter.trim().lowercase(Locale.US).ifBlank { "all" }
         val candidates = searchRawCandidates(query, limit)
         val out = ArrayList<Song>()
         for (c in candidates) {
-            if (c.language.isNotBlank() && !c.language.equals("tamil", ignoreCase = true)) continue
+            val cLang = c.language.trim().lowercase(Locale.US)
+            if (reqLang == "all") {
+                if (cLang.isNotBlank() && cLang !in SUPPORTED_LANGUAGES) continue
+            } else {
+                if (cLang.isNotBlank() && !cLang.equals(reqLang, ignoreCase = true)) continue
+            }
             if (c.durationSec != null && c.durationSec < 45) continue
             val urls = decryptStreamUrls(c.encryptedMediaUrl, c.is320kbps)
             val streamUrl = listOf(urls["320"], urls["160"], urls["96"])
@@ -296,17 +363,19 @@ class JioSaavnService {
                 streamUrl.isNotBlank() -> "96 kbps AAC"
                 else -> null
             }
-            val composer = extractPrimaryArtist(c.music.ifBlank { c.artists }).ifBlank { "Tamil Artist" }
+            val songLang = cLang.ifBlank { if (reqLang == "all") "tamil" else reqLang }
+            val fallbackArtist = "${songLang.replaceFirstChar { it.uppercase() }} Artist"
+            val composer = extractPrimaryArtist(c.music.ifBlank { c.artists }).ifBlank { fallbackArtist }
             out.add(
                 Song(
                     id = "js_${c.id}",
                     title = c.title,
-                    artist = c.artists.ifBlank { c.music.ifBlank { "Tamil Artist" } },
-                    album = c.album.ifBlank { "Tamil Cinema" },
+                    artist = c.artists.ifBlank { c.music.ifBlank { fallbackArtist } },
+                    album = c.album.ifBlank { "${songLang.replaceFirstChar { it.uppercase() }} Hits" },
                     composer = composer,
                     year = c.year,
                     durationSec = c.durationSec ?: 210,
-                    language = "tamil",
+                    language = songLang,
                     mood = TamilMatching.classifyTamilMood(c.title, c.album, c.artists, composer, c.year),
                     imageUrl = c.artwork,
                     streamUrl = streamUrl,
@@ -317,20 +386,23 @@ class JioSaavnService {
                 )
             )
         }
-        return TamilMatching.deduplicateSongs(out)
+        return TamilMatching.deduplicateSongs(out).take(limit)
     }
 
     suspend fun resolveSongAudio(
         title: String,
         artist: String = "",
         album: String = "",
+        targetLanguage: String? = null,
         forceRefresh: Boolean = false
     ): ResolvedAudioResult {
         val cleanTitle = cleanJioSaavnTitle(title).ifBlank { title.trim() }
+        val baseTitle = cleanBaseTitle(title).ifBlank { cleanTitle }
         val primaryArtist = extractPrimaryArtist(artist)
         if (cleanTitle.isBlank()) return ResolvedAudioResult(false)
 
-        val cacheKey = "${cleanTitle.lowercase(Locale.US)}::${primaryArtist.lowercase(Locale.US)}"
+        val langTag = targetLanguage?.trim()?.lowercase(Locale.US)?.ifBlank { "any" } ?: "any"
+        val cacheKey = "${cleanTitle.lowercase(Locale.US)}::${primaryArtist.lowercase(Locale.US)}::$langTag"
         if (!forceRefresh) {
             resolutionCache[cacheKey]?.let { if (it.found) return it }
         }
@@ -344,16 +416,20 @@ class JioSaavnService {
 
         fun scoreAll(): List<Pair<JioSaavnSearchCandidate, Int>> {
             return candidateMap.values
-                .map { it to scoreCandidate(it, cleanTitle, artist.ifBlank { primaryArtist }) }
+                .map { it to scoreCandidate(it, title, artist.ifBlank { primaryArtist }, targetLanguage) }
                 .filter { it.second >= 68 }
                 .sortedByDescending { it.second }
         }
 
-        val queries = ArrayList<String>()
-        if (primaryArtist.isNotBlank() && !cleanTitle.contains(primaryArtist, ignoreCase = true)) {
-            queries.add("$cleanTitle $primaryArtist")
+        val queries = LinkedHashSet<String>()
+        if (primaryArtist.isNotBlank() && !baseTitle.contains(primaryArtist, ignoreCase = true)) {
+            queries.add("$baseTitle $primaryArtist")
         }
-        queries.add(cleanTitle)
+        queries.add(baseTitle)
+        if (!cleanTitle.equals(baseTitle, ignoreCase = true)) {
+            if (primaryArtist.isNotBlank()) queries.add("$cleanTitle $primaryArtist")
+            queries.add(cleanTitle)
+        }
 
         var ranked: List<Pair<JioSaavnSearchCandidate, Int>> = emptyList()
         for (q in queries) {
@@ -364,10 +440,15 @@ class JioSaavnService {
 
         if (ranked.isEmpty() && !isGenericPlaylistAlbum(album)) {
             val cleanAlbum = cleanJioSaavnTitle(album)
-            if (cleanAlbum.isNotBlank() && !cleanTitle.contains(cleanAlbum, ignoreCase = true)) {
-                add(searchRawCandidates("$cleanTitle $cleanAlbum", 15))
+            if (cleanAlbum.isNotBlank() && !baseTitle.contains(cleanAlbum, ignoreCase = true)) {
+                add(searchRawCandidates("$baseTitle $cleanAlbum", 15))
                 ranked = scoreAll()
             }
+        }
+
+        if (ranked.isEmpty() && langTag != "any" && langTag != "all") {
+            add(searchRawCandidates("$baseTitle $langTag", 15))
+            ranked = scoreAll()
         }
 
         for ((cand, _) in ranked.take(3)) {
@@ -376,7 +457,9 @@ class JioSaavnService {
                 urls["320"] to "320 kbps AAC",
                 urls["160"] to "160 kbps AAC",
                 urls["96"] to "96 kbps AAC"
-            ).firstOrNull { (u, _) -> !u.isNullOrBlank() && isAllowedJioSaavnCdnUrl(u) }
+            ).firstOrNull { (u, _) ->
+                !u.isNullOrBlank() && isAllowedJioSaavnCdnUrl(u) && !TamilMatching.isPreviewAudioUrl(u)
+            }
 
             if (chosen != null && !chosen.first.isNullOrBlank()) {
                 val res = ResolvedAudioResult(
@@ -384,7 +467,8 @@ class JioSaavnService {
                     streamUrl = chosen.first!!,
                     durationSec = cand.durationSec,
                     audioFormat = chosen.second,
-                    artwork = cand.artwork.ifBlank { null }
+                    artwork = cand.artwork.ifBlank { null },
+                    isPreview = false
                 )
                 resolutionCache[cacheKey] = res
                 return res

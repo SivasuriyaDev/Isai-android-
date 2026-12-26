@@ -144,19 +144,12 @@ fun AudioStudioDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.testTag("dsp_close_btn")) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close Audio Studio", tint = TextPrimary)
                     }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Equalizer, null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
-                            Text("C++17 Audio DSP Studio", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                        }
-                        Text(
-                            text = if (NativeDspBridge.isAvailable()) "libisaidsp.so · 64-bit Biquads + 2x Tube + FFT" else "Native DSP unavailable",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldBright
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Equalizer, null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                        Text("Audio DSP Studio", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                     }
                 }
 

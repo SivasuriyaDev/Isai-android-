@@ -48,6 +48,7 @@ data class Song(
     val mood: TamilMood = TamilMood.MELODY,
     val imageUrl: String = "",
     val streamUrl: String = "",
+    val previewUrl: String = "",
     val spotifyTrackId: String? = null,
     val spotifyUrl: String? = null,
     val sourceType: String = "spotify-catalog",
@@ -86,7 +87,8 @@ data class SpotifyDirectoryItem(
     val spotifyPlaylistId: String,
     val searchQuery: String,
     val estimatedTracks: Int,
-    val official: Boolean
+    val official: Boolean,
+    val language: String = "Tamil"
 )
 
 data class ComposerSpotlight(

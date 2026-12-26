@@ -57,6 +57,9 @@ interface IsaiDao {
     @Query("DELETE FROM offline_tracks WHERE trackKey = :trackKey")
     suspend fun deleteOfflineTrack(trackKey: String)
 
+    @Query("SELECT * FROM offline_tracks WHERE playlistId = :playlistId")
+    suspend fun getOfflineTracksByPlaylist(playlistId: String): List<OfflineTrackEntity>
+
     @Query("DELETE FROM offline_tracks WHERE playlistId = :playlistId")
     suspend fun deleteOfflineByPlaylist(playlistId: String)
 

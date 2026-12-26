@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 data class ExtractedSpotifyPlaylist(
     val spotifyId: String,
@@ -59,7 +60,8 @@ class SpotifyPlaylistService {
         spotifyPlaylistId: String,
         fallbackAlbumName: String? = null,
         fallbackCoverUrl: String? = null,
-        fallbackComposer: String? = null
+        fallbackComposer: String? = null,
+        language: String = "tamil"
     ): ExtractedSpotifyPlaylist? = withContext(Dispatchers.IO) {
         try {
             val endpoint = "https://open.spotify.com/embed/playlist/$spotifyPlaylistId"
@@ -86,13 +88,14 @@ class SpotifyPlaylistService {
 
             val trackArray = entity.optJSONArray("trackList") ?: return@withContext null
             val rawName = entity.optString("name").ifBlank { entity.optString("title") }
-            val name = TamilMatching.decodeHtmlEntities(rawName.ifBlank { fallbackAlbumName ?: "Spotify Tamil Playlist" })
+            val name = TamilMatching.decodeHtmlEntities(rawName.ifBlank { fallbackAlbumName ?: "Spotify Playlist" })
             val coverUrl = entity.optJSONObject("coverArt")
                 ?.optJSONArray("sources")
                 ?.optJSONObject(0)
                 ?.optString("url")
                 ?.ifBlank { null } ?: fallbackCoverUrl
 
+            val normalizedLang = language.trim().lowercase(Locale.US).ifBlank { "tamil" }
             val inferredYear = inferYearFromPlaylistName(name)
             val tracks = ArrayList<Song>(trackArray.length())
 
@@ -102,7 +105,7 @@ class SpotifyPlaylistService {
                     .replace('\u00A0', ' ').trim()
                 if (title.isEmpty()) continue
                 val artist = TamilMatching.decodeHtmlEntities(t.optString("subtitle"))
-                    .replace('\u00A0', ' ').trim().ifBlank { "Tamil Artist" }
+                    .replace('\u00A0', ' ').trim().ifBlank { "Spotify Artist" }
                 val durMs = t.optLong("duration", 210_000L)
                 val durSec = if (durMs > 1000L) (durMs / 1000L).toInt() else 210
                 val trackId = extractSpotifyTrackId(t.optString("uri"))
@@ -117,10 +120,11 @@ class SpotifyPlaylistService {
                         composer = composer,
                         year = inferredYear,
                         durationSec = durSec,
-                        language = "tamil",
+                        language = normalizedLang,
                         mood = TamilMatching.classifyTamilMood(title, name, artist, composer, inferredYear),
                         imageUrl = coverUrl.orEmpty(),
                         streamUrl = "",
+                        previewUrl = "",
                         spotifyTrackId = trackId,
                         spotifyUrl = trackId?.let { "https://open.spotify.com/track/$it" },
                         sourceType = "spotify-catalog",

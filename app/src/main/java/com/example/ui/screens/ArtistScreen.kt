@@ -127,7 +127,7 @@ fun ArtistScreen(
                         color = TextPrimary
                     )
                     Text(
-                        text = "${profile.tracks.size} Tamil tracks · ${profile.albums.size} soundtracks",
+                        text = "${profile.tracks.size} tracks · ${profile.albums.size} albums",
                         style = MaterialTheme.typography.bodyMedium,
                         color = EmeraldBright
                     )

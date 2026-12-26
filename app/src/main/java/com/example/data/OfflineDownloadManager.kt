@@ -22,7 +22,8 @@ import java.util.Locale
 class OfflineDownloadManager(
     private val context: Context,
     private val dao: IsaiDao,
-    private val jioSaavnService: JioSaavnService
+    private val jioSaavnService: JioSaavnService,
+    private val gaanaService: GaanaService
 ) {
     private val offlineDir: File by lazy {
         File(context.filesDir, "offline_audio").apply { mkdirs() }
@@ -68,6 +69,9 @@ class OfflineDownloadManager(
         val key = buildTrackKey(song)
         val existing = dao.getOfflineTrack(key)
         if (existing != null && File(existing.localFilePath).let { it.exists() && it.length() > 4096L }) {
+            if (existing.playlistId == null && playlistId != null) {
+                dao.upsertOfflineTrack(existing.copy(playlistId = playlistId))
+            }
             return@withContext true
         }
 
@@ -78,16 +82,43 @@ class OfflineDownloadManager(
             var resolvedArt = song.imageUrl
             var resolvedDur = song.durationSec
 
-            if (targetUrl.isBlank() || targetUrl.startsWith("content://") || targetUrl.startsWith("file://")) {
+            if (targetUrl.isBlank() ||
+                targetUrl.startsWith("content://") ||
+                targetUrl.startsWith("file://") ||
+                song.isPreview ||
+                TamilMatching.isPreviewAudioUrl(targetUrl)
+            ) {
                 if (targetUrl.startsWith("file://")) return@withContext true
-                val resolved = jioSaavnService.resolveSongAudio(song.title, song.artist, song.album)
-                if (!resolved.found || resolved.streamUrl.isBlank()) {
-                    return@withContext false
+                val resolved = jioSaavnService.resolveSongAudio(
+                    title = song.title,
+                    artist = song.artist,
+                    album = song.album,
+                    targetLanguage = song.language
+                )
+                if (resolved.found && resolved.streamUrl.isNotBlank() && !resolved.isPreview && !TamilMatching.isPreviewAudioUrl(resolved.streamUrl)) {
+                    targetUrl = resolved.streamUrl
+                    audioFormat = resolved.audioFormat
+                    if (!resolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, resolved.artwork)
+                    if (resolved.durationSec != null && resolved.durationSec > 0) resolvedDur = resolved.durationSec
+                } else {
+                    val gaanaResolved = gaanaService.resolveSongAudio(
+                        title = song.title,
+                        artist = song.artist,
+                        album = song.album,
+                        targetLanguage = song.language
+                    )
+                    if (gaanaResolved.found && gaanaResolved.streamUrl.isNotBlank() && !gaanaResolved.streamUrl.contains(".m3u8", ignoreCase = true)) {
+                        targetUrl = gaanaResolved.streamUrl
+                        audioFormat = gaanaResolved.audioFormat
+                        if (!gaanaResolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, gaanaResolved.artwork)
+                        if (gaanaResolved.durationSec != null && gaanaResolved.durationSec > 0) resolvedDur = gaanaResolved.durationSec
+                    } else {
+                        return@withContext false
+                    }
                 }
-                targetUrl = resolved.streamUrl
-                audioFormat = resolved.audioFormat
-                if (!resolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, resolved.artwork)
-                if (resolved.durationSec != null && resolved.durationSec > 0) resolvedDur = resolved.durationSec
+            }
+            if (targetUrl.contains(".m3u8", ignoreCase = true)) {
+                return@withContext false
             }
 
             val targetFile = File(offlineDir, "$key.m4a")
@@ -96,7 +127,7 @@ class OfflineDownloadManager(
             val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 30000
-                setRequestProperty("User-Agent", "IsaiStreamAndroid/2.0")
+                setRequestProperty("User-Agent", "IsaiAndroid/2.0")
             }
             if (conn.responseCode !in 200..299) {
                 conn.disconnect()
@@ -180,6 +211,12 @@ class OfflineDownloadManager(
         val key = buildTrackKey(song)
         dao.getOfflineTrack(key)?.let { File(it.localFilePath).delete() }
         dao.deleteOfflineTrack(key)
+    }
+
+    suspend fun deleteOfflinePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        val all = dao.getOfflineTracksByPlaylist(playlistId)
+        all.forEach { File(it.localFilePath).delete() }
+        dao.deleteOfflineByPlaylist(playlistId)
     }
 
     suspend fun clearAllDownloads() = withContext(Dispatchers.IO) {

@@ -1,6 +1,6 @@
 {
-  "name": "IsaiStream",
-  "description": "Tamil music streaming app with automated Tamil-only playlists, live Spotify directory sync, offline downloads, and Audio DSP Studio.",
+  "name": "Isai",
+  "description": "Isai — Tamil music streaming app with automated Tamil-only playlists, live Spotify directory sync, offline downloads, and C++ Audio DSP Studio.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

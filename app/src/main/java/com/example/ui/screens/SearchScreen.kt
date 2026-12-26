@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.PlayingPlaylistContext
 import com.example.ui.MainViewModel
 import com.example.ui.components.CoverArt
+import com.example.ui.components.FilterChipBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackRow
 import com.example.ui.theme.EmeraldBright
@@ -69,23 +70,24 @@ import com.example.ui.theme.TextSecondary
 private data class BrowseCategory(
     val title: String,
     val query: String,
+    val language: String,
     val color1: Color,
     val color2: Color
 )
 
-private val TAMIL_BROWSE_CATEGORIES = listOf(
-    BrowseCategory("Anirudh Hits", "Anirudh Ravichander", Color(0xFF1DB954), Color(0xFF0A4721)),
-    BrowseCategory("A.R. Rahman", "A.R. Rahman Tamil", Color(0xFFD97706), Color(0xFF5C2B04)),
-    BrowseCategory("Kuthu & Party", "Tamil kuthu dance", Color(0xFFE11D48), Color(0xFF5F0A22)),
-    BrowseCategory("Late Night Melody", "Tamil melody night", Color(0xFF0EA5E9), Color(0xFF083959)),
-    BrowseCategory("Yuvan Cult", "Yuvan Shankar Raja", Color(0xFF8B5CF6), Color(0xFF35196E)),
-    BrowseCategory("90s Ilaiyaraaja", "Ilaiyaraaja", Color(0xFFEAB308), Color(0xFF5E4202)),
-    BrowseCategory("2000s Harris", "Harris Jayaraj", Color(0xFF06B6D4), Color(0xFF064452)),
-    BrowseCategory("Latest 2025", "latest tamil 2025", Color(0xFFEC4899), Color(0xFF591038))
+private val MULTI_LANG_BROWSE_CATEGORIES = listOf(
+    BrowseCategory("Anirudh Hits", "Anirudh Ravichander", "tamil", Color(0xFF1DB954), Color(0xFF0A4721)),
+    BrowseCategory("A.R. Rahman", "A.R. Rahman Tamil", "tamil", Color(0xFFD97706), Color(0xFF5C2B04)),
+    BrowseCategory("Malayalam Hits", "Sushin Shyam Malayalam", "malayalam", Color(0xFF14B8A6), Color(0xFF0A4942)),
+    BrowseCategory("Telugu Tollywood", "Devi Sri Prasad Telugu", "telugu", Color(0xFFE11D48), Color(0xFF5F0A22)),
+    BrowseCategory("Kannada Sandalwood", "Kannada hits", "kannada", Color(0xFF8B5CF6), Color(0xFF35196E)),
+    BrowseCategory("English Top Pop", "The Weeknd Blinding Lights", "english", Color(0xFF0EA5E9), Color(0xFF083959)),
+    BrowseCategory("Yuvan Cult", "Yuvan Shankar Raja", "tamil", Color(0xFFF59E0B), Color(0xFF5E3902)),
+    BrowseCategory("90s Ilaiyaraaja", "Ilaiyaraaja", "tamil", Color(0xFFEC4899), Color(0xFF591038))
 )
 
 private val QUICK_SEARCH_CHIPS = listOf(
-    "Anirudh", "A.R. Rahman", "Yuvan", "Ilaiyaraaja", "Harris Jayaraj", "Sai Abhyankkar", "Sid Sriram", "Santhosh Narayanan"
+    "Anirudh", "A.R. Rahman", "Sushin Shyam", "Devi Sri Prasad", "Yuvan", "Ilaiyaraaja", "Sid Sriram", "Weeknd"
 )
 
 @Composable
@@ -95,6 +97,7 @@ fun SearchScreen(
     onOpenArtist: (String) -> Unit
 ) {
     val query by viewModel.searchQuery.collectAsState()
+    val searchLanguage by viewModel.searchLanguage.collectAsState()
     val results by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     val playback by viewModel.playbackState.collectAsState()
@@ -117,7 +120,7 @@ fun SearchScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Text(
-                    text = "Search Kollywood",
+                    text = "Search Music",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary
                 )
@@ -127,7 +130,7 @@ fun SearchScreen(
                     onValueChange = { viewModel.updateSearchQuery(it) },
                     placeholder = {
                         Text(
-                            text = "Songs, movies, composers or singers...",
+                            text = "Tamil, Malayalam, Telugu, Kannada & English...",
                             color = TextMuted
                         )
                     },
@@ -175,7 +178,24 @@ fun SearchScreen(
             }
         }
 
-        // Quick Composer Search Chips
+        // Language Filter Chips
+        item {
+            FilterChipBar(
+                items = listOf(
+                    "all" to "All Languages",
+                    "tamil" to "Tamil",
+                    "malayalam" to "Malayalam",
+                    "telugu" to "Telugu",
+                    "kannada" to "Kannada",
+                    "english" to "English"
+                ),
+                selectedId = searchLanguage,
+                onSelect = { viewModel.updateSearchLanguage(it) },
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        // Quick Artist & Composer Search Chips
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -202,17 +222,14 @@ fun SearchScreen(
 
         if (query.isBlank()) {
             item {
-                SectionHeader(
-                    title = "Browse Tamil Categories",
-                    subtitle = "Tap any mood or maestro to search live tracks"
-                )
+                SectionHeader(title = "Browse Categories")
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TAMIL_BROWSE_CATEGORIES.chunked(2).forEach { pair ->
+                    MULTI_LANG_BROWSE_CATEGORIES.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -225,6 +242,7 @@ fun SearchScreen(
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Brush.linearGradient(listOf(cat.color1, cat.color2)))
                                         .clickable {
+                                            viewModel.updateSearchLanguage(cat.language)
                                             viewModel.updateSearchQuery(cat.query, immediate = true)
                                         }
                                         .padding(14.dp)

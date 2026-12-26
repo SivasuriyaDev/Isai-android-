@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.room.Room
 import com.example.audio.NativeDspBridge
 import com.example.audio.PlaybackController
+import com.example.data.GaanaService
 import com.example.data.JioSaavnService
 import com.example.data.MusicRepository
 import com.example.data.OfflineDownloadManager
@@ -25,10 +26,12 @@ class AppContainer(context: Context) {
 
     val jioSaavnService by lazy { JioSaavnService() }
 
+    val gaanaService by lazy { GaanaService() }
+
     val spotifyPlaylistService by lazy { SpotifyPlaylistService() }
 
     val offlineDownloadManager by lazy {
-        OfflineDownloadManager(context, dao, jioSaavnService)
+        OfflineDownloadManager(context, dao, jioSaavnService, gaanaService)
     }
 
     val musicRepository by lazy {
@@ -36,6 +39,7 @@ class AppContainer(context: Context) {
             context = context,
             dao = dao,
             jioSaavnService = jioSaavnService,
+            gaanaService = gaanaService,
             spotifyService = spotifyPlaylistService,
             offlineManager = offlineDownloadManager
         )

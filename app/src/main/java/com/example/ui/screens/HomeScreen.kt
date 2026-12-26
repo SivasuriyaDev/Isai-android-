@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,11 +43,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.TamilCatalogData
 import com.example.model.ComposerSpotlight
@@ -139,27 +140,27 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.isaistream_logo),
-                            contentDescription = "IsaiStream logo",
+                        val previewPainter = if (LocalInspectionMode.current) {
+                            painterResource(id = R.drawable.isai_app_icon_1798315150953)
+                        } else {
+                            null
+                        }
+                        AsyncImage(
+                            model = R.drawable.isai_app_icon_1798315150953,
+                            contentDescription = "Isai logo",
+                            placeholder = previewPainter,
+                            error = previewPainter,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(1.dp, EmeraldPrimary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                         )
-                        Column {
-                            Text(
-                                text = "IsaiStream",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "Tamil Hi-Res · C++ Mastering DSP",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldBright
-                            )
-                        }
+                        Text(
+                            text = "Isai",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextPrimary
+                        )
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,10 +278,7 @@ fun HomeScreen(
         // Popular Music Directors (with guaranteed real artwork!)
         item {
             Spacer(modifier = Modifier.height(10.dp))
-            SectionHeader(
-                title = "Popular Music Directors",
-                subtitle = "Curated Kollywood legends & hitmakers"
-            )
+            SectionHeader(title = "Popular Music Directors")
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -300,7 +298,6 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 SectionHeader(
                     title = "Made For You",
-                    subtitle = "Auto-curated daily Tamil mixes",
                     actionLabel = "Auto-Mix +",
                     onActionClick = { viewModel.setShowAutoMixModal(true) }
                 )
@@ -323,10 +320,7 @@ fun HomeScreen(
         if (composerPlaylists.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
-                SectionHeader(
-                    title = "Kollywood Collections",
-                    subtitle = "Themed mixes ready offline or streaming"
-                )
+                SectionHeader(title = "Kollywood Collections")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -347,7 +341,6 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(12.dp))
             SectionHeader(
                 title = "Spotify Tamil Charts",
-                subtitle = "Live tracklists synced from Spotify",
                 actionLabel = "See All",
                 onActionClick = onNavigateExplore
             )
@@ -355,7 +348,7 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(TamilCatalogData.SPOTIFY_TAMIL_DIRECTORY.take(10), key = { it.id }) { dir ->
+                items(TamilCatalogData.SPOTIFY_TAMIL_DIRECTORY.take(12), key = { it.id }) { dir ->
                     DirectorySquareCard(
                         item = dir,
                         onClick = { onOpenDirectoryPlaylist(dir.id) }
@@ -364,13 +357,40 @@ fun HomeScreen(
             }
         }
 
+        // Regional & Global Spotlights (Malayalam, Telugu, Kannada, English)
+        item {
+            val regionalSpotlights = remember {
+                val regional = com.example.data.SpotifyRegionalDirectory.ITEMS
+                listOf("Malayalam", "Telugu", "Kannada", "English").flatMap { lang ->
+                    regional.filter { it.language == lang }.take(3)
+                }
+            }
+            if (regionalSpotlights.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                SectionHeader(
+                    title = "Malayalam · Telugu · Kannada · English",
+                    actionLabel = "Browse",
+                    onActionClick = onNavigateExplore
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(regionalSpotlights, key = { it.id }) { dir ->
+                        DirectorySquareCard(
+                            item = dir,
+                            showLanguageLabel = true,
+                            onClick = { onOpenDirectoryPlaylist(dir.id) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Top Tamil Tracks section
         item {
             Spacer(modifier = Modifier.height(14.dp))
-            SectionHeader(
-                title = "Tamil Top Tracks",
-                subtitle = "Instant 320 kbps AAC streaming + C++ DSP"
-            )
+            SectionHeader(title = "Tamil Top Tracks")
         }
 
         items(filteredTracks.take(16), key = { it.id }) { song ->
@@ -557,10 +577,10 @@ private fun SquarePlaylistCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${playlist.songs.size} tracks · ${playlist.description}",
+            text = "${playlist.songs.size} tracks",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -569,6 +589,7 @@ private fun SquarePlaylistCard(
 @Composable
 private fun DirectorySquareCard(
     item: SpotifyDirectoryItem,
+    showLanguageLabel: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -595,7 +616,7 @@ private fun DirectorySquareCard(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = item.category,
+                    text = if (showLanguageLabel) item.language else item.category,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.Black,
                     fontWeight = FontWeight.Bold,
@@ -612,7 +633,7 @@ private fun DirectorySquareCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${item.estimatedTracks} tracks",
+            text = "${item.estimatedTracks} tracks · ${item.category}",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
             maxLines = 1,

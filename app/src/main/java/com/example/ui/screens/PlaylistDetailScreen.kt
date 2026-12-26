@@ -20,9 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
@@ -76,8 +76,7 @@ fun PlaylistDetailScreen(
     viewModel: MainViewModel,
     bottomContentPadding: Dp,
     onBack: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onExportM3U: (Playlist) -> Unit
+    onOpenArtist: (String) -> Unit
 ) {
     val playback by viewModel.playbackState.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
@@ -158,21 +157,13 @@ fun PlaylistDetailScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = TextPrimary
                     )
-                    if (playlist.description.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = playlist.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${playlist.songs.size} Tamil tracks · ${TamilMatching.formatTotalPlaylistDuration(playlist.songs)}",
+                        text = "${playlist.songs.size} tracks · ${TamilMatching.formatTotalPlaylistDuration(playlist.songs)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldBright
+                        color = EmeraldBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -202,21 +193,26 @@ fun PlaylistDetailScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("Shuffle", color = TextPrimary)
                         }
+                        val allDownloaded = remember(playlist.songs, offlineMap) {
+                            playlist.songs.isNotEmpty() && playlist.songs.all { s ->
+                                offlineMap.containsKey(viewModel.repository.offlineManager.buildTrackKey(s))
+                            }
+                        }
                         IconButton(
                             onClick = { viewModel.downloadPlaylistOffline(playlist) },
                             modifier = Modifier
-                                .border(1.dp, ObsidianBorder, CircleShape)
+                                .border(
+                                    1.dp,
+                                    if (allDownloaded) EmeraldPrimary else ObsidianBorder,
+                                    CircleShape
+                                )
                                 .testTag("playlist_download_all_btn")
                         ) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Download playlist offline", tint = TextPrimary)
-                        }
-                        IconButton(
-                            onClick = { onExportM3U(playlist) },
-                            modifier = Modifier
-                                .border(1.dp, ObsidianBorder, CircleShape)
-                                .testTag("playlist_export_m3u_btn")
-                        ) {
-                            Icon(Icons.Rounded.FileDownload, contentDescription = "Export M3U playlist", tint = TextPrimary)
+                            Icon(
+                                imageVector = if (allDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                                contentDescription = if (allDownloaded) "Playlist saved offline" else "Download playlist offline",
+                                tint = if (allDownloaded) EmeraldPrimary else TextPrimary
+                            )
                         }
                     }
 
@@ -272,6 +268,29 @@ fun PlaylistDetailScreen(
                             unfocusedTextColor = TextPrimary
                         ),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        if (isLoading && filteredSongs.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp, horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = EmeraldPrimary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = "Loading Spotify playlist tracks...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
                     )
                 }
             }

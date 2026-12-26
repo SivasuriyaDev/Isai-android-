@@ -112,7 +112,7 @@ fun AddToPlaylistSheet(
             Spacer(Modifier.height(12.dp))
             if (customPlaylists.isEmpty()) {
                 Text(
-                    "No custom playlists yet. Type a name above to create one!",
+                    "No playlists yet",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(vertical = 16.dp)
@@ -281,13 +281,7 @@ fun ImportSpotifyDialog(
         containerColor = ObsidianCard,
         title = { Text("Import Spotify Playlist", color = TextPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Paste any Spotify playlist link or Tamil playlist name to sync its tracks & play 320 kbps audio.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                OutlinedTextField(
+            OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
                     placeholder = { Text("https://open.spotify.com/playlist/...", color = TextMuted) },
@@ -299,8 +293,7 @@ fun ImportSpotifyDialog(
                         unfocusedTextColor = TextPrimary
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("import_spotify_input")
-                )
-            }
+            )
         },
         confirmButton = {
             Button(

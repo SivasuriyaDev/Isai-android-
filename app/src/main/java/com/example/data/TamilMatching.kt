@@ -99,11 +99,12 @@ object TamilMatching {
         return sb.toString()
     }
 
-    private val FROM_PARENS_REGEX = Regex("""\s*\(from\s+["'“][^)"'”]+["'”]\)""", RegexOption.IGNORE_CASE)
-    private val FROM_BRACKETS_REGEX = Regex("""\s*\[from\s+["'“][^\]"'”]+["'”]\]""", RegexOption.IGNORE_CASE)
-    private val FROM_DASH_REGEX = Regex("""\s*-\s*from\s+["'“][^"'”]+["'”]""", RegexOption.IGNORE_CASE)
-    private val FEAT_PARENS_REGEX = Regex("""\s*\((?:feat|ft)\.?\s+[^)]+\)""", RegexOption.IGNORE_CASE)
-    private val SOUNDTRACK_DASH_REGEX = Regex("""\s*-\s*(?:original motion picture soundtrack|tamil|single|from the .*)$""", RegexOption.IGNORE_CASE)
+    private val FROM_PARENS_REGEX = Regex("""\s*\(\s*from\s+[^)]+\)""", RegexOption.IGNORE_CASE)
+    private val FROM_BRACKETS_REGEX = Regex("""\s*\[\s*from\s+[^\]]+\]""", RegexOption.IGNORE_CASE)
+    private val FROM_DASH_REGEX = Regex("""\s*-\s*from\s+.*$""", RegexOption.IGNORE_CASE)
+    private val FEAT_PARENS_REGEX = Regex("""\s*\(\s*(?:feat|ft|with)\.?\s+[^)]+\)""", RegexOption.IGNORE_CASE)
+    private val FEAT_BRACKETS_REGEX = Regex("""\s*\[\s*(?:feat|ft|with)\.?\s+[^\]]+\]""", RegexOption.IGNORE_CASE)
+    private val SOUNDTRACK_DASH_REGEX = Regex("""\s*-\s*(?:original motion picture soundtrack|soundtrack|tamil|telugu|malayalam|kannada|hindi|english|single|from the .*)$""", RegexOption.IGNORE_CASE)
 
     fun cleanSpotifyTrackTitle(title: String): String {
         return decodeHtmlEntities(title)
@@ -112,9 +113,29 @@ object TamilMatching {
             .replace(FROM_BRACKETS_REGEX, "")
             .replace(FROM_DASH_REGEX, "")
             .replace(FEAT_PARENS_REGEX, "")
+            .replace(FEAT_BRACKETS_REGEX, "")
             .replace(SOUNDTRACK_DASH_REGEX, "")
             .replace(Regex("""\s+"""), " ")
             .trim()
+    }
+
+    fun cleanBaseTrackTitle(title: String): String {
+        return cleanSpotifyTrackTitle(title)
+            .replace(Regex("""\s*\(\s*(?:tamil|telugu|hindi|malayalam|kannada|english|original motion picture soundtrack|soundtrack|single|film version|male|female|duet|title track|the [^)]*song)\s*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*-\s*(?:male|female|duet|title track|the couple song|original|radio edit|album version)$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+-\s+[^\x00-\x7F]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    fun isPreviewAudioUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.trim().lowercase(Locale.US)
+        return lower.contains("p.scdn.co/mp3-preview") ||
+            lower.contains("audio-ssl.itunes.apple.com") ||
+            lower.contains("mzstatic.com") ||
+            lower.contains("://preview.") ||
+            lower.endsWith("_p.mp4")
     }
 
     fun normalizeTransliteratedText(input: String): String {
@@ -122,7 +143,9 @@ object TamilMatching {
             .lowercase(Locale.US)
             .replace(FROM_PARENS_REGEX, " ")
             .replace(FROM_BRACKETS_REGEX, " ")
+            .replace(FROM_DASH_REGEX, " ")
             .replace(FEAT_PARENS_REGEX, " ")
+            .replace(FEAT_BRACKETS_REGEX, " ")
             .replace(SOUNDTRACK_DASH_REGEX, " ")
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")

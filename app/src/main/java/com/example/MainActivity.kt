@@ -369,7 +369,12 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 onPickLocalAudioFiles = {
                                     audioPickerLauncher.launch(arrayOf("audio/*"))
                                 },
-                                onOpenArtist = ::openArtistScreen
+                                onOpenArtist = ::openArtistScreen,
+                                onExportM3U = { exportTarget ->
+                                    pendingExportPlaylist = exportTarget
+                                    val safeName = exportTarget.name.replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+                                    m3uExportLauncher.launch("$safeName.m3u")
+                                }
                             )
                         }
 
@@ -382,12 +387,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                     viewModel = viewModel,
                                     bottomContentPadding = bottomListPadding,
                                     onBack = { navController.popBackStack() },
-                                    onOpenArtist = ::openArtistScreen,
-                                    onExportM3U = { exportTarget ->
-                                        pendingExportPlaylist = exportTarget
-                                        val safeName = exportTarget.name.replace(Regex("[^a-zA-Z0-9_-]+"), "_")
-                                        m3uExportLauncher.launch("$safeName.m3u")
-                                    }
+                                    onOpenArtist = ::openArtistScreen
                                 )
                             } else {
                                 LaunchedEffect(Unit) { navController.popBackStack() }

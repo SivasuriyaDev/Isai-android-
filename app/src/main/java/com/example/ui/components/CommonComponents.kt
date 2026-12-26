@@ -459,7 +459,7 @@ fun TrackRow(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Tune in C++ Audio Studio", color = EmeraldBright) },
+                        text = { Text("Audio Studio", color = EmeraldBright) },
                         leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, tint = EmeraldPrimary) },
                         onClick = {
                             menuExpanded = false
@@ -533,7 +533,7 @@ fun MiniPlayerBar(
                     )
                     Text(
                         text = when {
-                            playback.isResolvingStream -> "Resolving 320k AAC..."
+                            playback.isResolvingStream -> "Loading..."
                             playback.playbackError != null -> playback.playbackError
                             else -> song.artist
                         },

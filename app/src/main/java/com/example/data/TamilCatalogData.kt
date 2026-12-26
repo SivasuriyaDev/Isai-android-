@@ -164,53 +164,12 @@ object TamilCatalogData {
         )
     )
 
-    val SPOTIFY_TAMIL_DIRECTORY: List<SpotifyDirectoryItem> = listOf(
-        // Trending
-        SpotifyDirectoryItem("sp-hot-hits-tamil", "Hot Hits Tamil", "The biggest chart-topping Tamil hits streaming across Kollywood.", "Trending", 0xFF1DB954L, "https://i.scdn.co/image/ab67706f000000023088e22bf5c76310f42aa673", "37i9dQZF1DX1i3hvzHpcQV", "tamil hit songs 2025 2026", 50, true),
-        SpotifyDirectoryItem("sp-latest-tamil", "Latest Tamil", "Brand new Kollywood soundtracks and fresh Tamil releases updated weekly.", "Trending", 0xFF10B981L, "https://i.scdn.co/image/ab67706f0000000290b004320b1f85a9ce5ba931", "37i9dQZF1DWVo4cdnikh7Z", "latest tamil songs 2026", 100, true),
-        SpotifyDirectoryItem("sp-trending-now-tamil", "Trending Now Tamil", "Viral and rapidly rising Tamil releases across Chennai.", "Trending", 0xFF22C55EL, "https://i.scdn.co/image/ab67706f00000002d6f7cc59110da5a7261db994", "37i9dQZF1DX4Im4BTs2WMg", "tamil trending 2026", 50, true),
-        SpotifyDirectoryItem("sp-radar-tamil-2026", "RADAR Tamil", "Breakthrough Tamil independent artists and new voices.", "Trending", 0xFF14B8A6L, "https://i.scdn.co/image/ab67706f00000002ab6f95fde2ef29e40fcf52b1", "37i9dQZF1DX50FeI1zgOSW", "tamil indie 2026", 50, true),
-        SpotifyDirectoryItem("sp-tamil-indie", "Tamil Indie", "Independent Chennai pop, R&B, and original Tamil releases.", "Trending", 0xFF06B6D4L, "https://i.scdn.co/image/ab67706f00000002c159d6ca00342324b45e258a", "37i9dQZF1DWVPZhZJQP9HE", "tamil indie songs", 50, true),
-        SpotifyDirectoryItem("sp-rap-91-tamil", "RAP 91 Tamil", "Tamil hip-hop, Chennai rap cyphers, and street bars.", "Trending", 0xFFF97316L, "https://i.scdn.co/image/ab67706f00000002503f8f594646910bb63d3c69", "37i9dQZF1DXcZdJumtdMCZ", "tamil rap hiphop", 97, true),
-        SpotifyDirectoryItem("sp-tamil-mix", "Tamil Mix", "Everyday Tamil favorites blending modern hits and classics.", "Trending", 0xFF3B82F6L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/topic/tamil/5VVN3xZw1i2qihfITZlvCZ/en", "37i9dQZF1EQqwtkirqV8T7", "tamil hits mix", 50, true),
+    val SPOTIFY_TAMIL_DIRECTORY: List<SpotifyDirectoryItem>
+        get() = SpotifyTamilDirectory.ITEMS
 
-        // Romance & Chill
-        SpotifyDirectoryItem("sp-tamil-romance", "Tamil Romance", "Soulful love duets and romantic melodies from Tamil cinema.", "Romance & Chill", 0xFFEC4899L, "https://i.scdn.co/image/ab67706f0000000277dd8b100d49f5a8fb296bcd", "37i9dQZF1DWYfvJNWU1bKi", "tamil love melody romantic", 75, true),
-        SpotifyDirectoryItem("sp-latest-love-tamil", "Latest Love Tamil", "New-age Tamil romantic ballads and breezy love singles.", "Romance & Chill", 0xFFF43F5EL, "https://i.scdn.co/image/ab67706f00000002f0a954b883035b2a66656c77", "37i9dQZF1DWWWpLwNv0bd2", "latest tamil love songs", 50, true),
-        SpotifyDirectoryItem("sp-kolly-chill-out", "Kolly Chill Out", "Laid-back Tamil acoustic, breezy vibes, and smooth evening melodies.", "Romance & Chill", 0xFF06B6D4L, "https://i.scdn.co/image/ab67706f00000002a104a479668573d87cae38cb", "37i9dQZF1DWZS4GhkDZq7c", "tamil chill acoustic melody", 50, true),
-        SpotifyDirectoryItem("sp-lofi-vibe-tamil", "LoFi Vibe Tamil", "Dreamy late-night Tamil melodies and mellow chill mixes.", "Romance & Chill", 0xFF6366F1L, "https://i.scdn.co/image/ab67706f0000000275444ab99d99ca4ff3052646", "37i9dQZF1DWX5ZkTCLvHmi", "lofi tamil songs", 75, true),
-        SpotifyDirectoryItem("sp-1am-feels-tamil", "1 AM Feels Tamil", "Midnight headphones Tamil soundtrack for quiet nights.", "Romance & Chill", 0xFF4F46E5L, "https://i.scdn.co/image/ab67706f00000002e8bc8993dad2302b78024082", "37i9dQZF1DX0ZNoUFyfZDY", "tamil midnight melody songs", 75, true),
-        SpotifyDirectoryItem("sp-long-drive-tamil", "Long Drive Tamil", "Official Tamil road-trip soundtrack built for highway drives.", "Romance & Chill", 0xFF0EA5E9L, "https://i.scdn.co/image/ab67706f00000002fd880d28fefe3efc10dc5b71", "37i9dQZF1DWYJURnnDTZLd", "long drive tamil songs", 50, true),
-        SpotifyDirectoryItem("sp-sad-melodies-tamil", "Sad Melodies Tamil", "Heartbreak anthems and emotional Tamil cinema ballads.", "Romance & Chill", 0xFF64748BL, "https://i.scdn.co/image/ab67706f00000002fe3deb5b32c40fd3821edc94", "37i9dQZF1DX3bcfiyW6qms", "sad tamil melody songs", 50, true),
-
-        // Party & BGM
-        SpotifyDirectoryItem("sp-kollywood-cream", "Kollywood Cream", "High-energy theatre bangers, mass themes, and viral kuthu.", "Party & BGM", 0xFFF59E0BL, "https://i.scdn.co/image/ab67706f00000002abc1bbcd8004fbe3a8fa8cb8", "37i9dQZF1DX0TyiNWW7uUQ", "anirudh tamil mass hits", 76, true),
-        SpotifyDirectoryItem("sp-kollywood-themes", "Kollywood Themes", "Adrenaline-pumping background scores and hero elevation themes.", "Party & BGM", 0xFFEF4444L, "https://i.scdn.co/image/ab67706f0000000253e416a8d8ea5458ed7257d2", "37i9dQZF1DWUptwB9dhZvQ", "tamil bgm theme", 75, true),
-        SpotifyDirectoryItem("sp-tamil-party-time", "Tamil Party Time", "Non-stop Tamil kuthu and celebration anthems for weekends.", "Party & BGM", 0xFFE11D48L, "https://i.scdn.co/image/ab67706f00000002078a7ba93f9c18ee6e852ce6", "37i9dQZF1DX0nA91dV2ts4", "tamil party kuthu songs", 75, true),
-        SpotifyDirectoryItem("sp-latest-dance-tamil", "Latest Dance Tamil", "Newest Tamil dance-floor bangers and foot-tapping numbers.", "Party & BGM", 0xFFF97316L, "https://i.scdn.co/image/ab67706f000000023103f77a490cd64607362bc0", "37i9dQZF1DX7vl8XKmpwdM", "latest tamil dance songs", 50, true),
-        SpotifyDirectoryItem("sp-kollywood-workout", "Kollywood Workout", "High-BPM Tamil mass tracks to power through gym sessions.", "Party & BGM", 0xFFDC2626L, "https://i.scdn.co/image/ab67706f00000002611ccb1a5de83b0218745279", "37i9dQZF1DXcYHCSWjSx6A", "tamil workout mass songs", 50, true),
-
-        // Composers & Singers
-        SpotifyDirectoryItem("sp-this-is-anirudh", "This Is Anirudh", "Rockstar Anirudh's essential Tamil hits from 3 to Coolie & Leo.", "Composers & Singers", 0xFF1DB954L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/4zCH9qm4R2DADamUHMCa6O/en", "37i9dQZF1DZ06evO2GbnbB", "Anirudh Ravichander tamil", 50, true),
-        SpotifyDirectoryItem("sp-romantic-anirudh", "Romantic Anirudh", "Anirudh's softest Tamil love songs and soulful melodies.", "Composers & Singers", 0xFF10B981L, "https://i.scdn.co/image/ab67706f00000002f57d043451ad91b888ddd632", "37i9dQZF1DX5hlePrkMwGp", "Anirudh romantic tamil", 51, true),
-        SpotifyDirectoryItem("sp-this-is-rahman", "This Is A.R. Rahman", "Iconic Tamil soundtracks by Mozart of Madras.", "Composers & Singers", 0xFFD97706L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/1mYsTxnqsietFxj1OgoGbG/en", "37i9dQZF1DZ06evO0KEAbC", "A.R. Rahman tamil hits", 50, true),
-        SpotifyDirectoryItem("sp-rahman-ruling-90s", "Rahman Ruling 90s", "Roja, Bombay, Kadhalan and 90s A.R. Rahman magic.", "Composers & Singers", 0xFFF59E0BL, "https://i.scdn.co/image/ab67706f00000002477e2efc187ff90ccbc100dc", "37i9dQZF1DX4Cmr6Ex5w24", "A.R. Rahman 90s tamil", 75, true),
-        SpotifyDirectoryItem("sp-this-is-ilaiyaraaja", "This Is Ilaiyaraaja", "Isaignani Ilaiyaraaja's evergreen 80s & 90s Tamil masterworks.", "Composers & Singers", 0xFFEAB308L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/3m49WVMU4zCkaVEKb8kFW7/en", "37i9dQZF1DZ06evO1WIxRk", "Ilaiyaraaja tamil hits", 50, true),
-        SpotifyDirectoryItem("sp-this-is-yuvan", "This Is Yuvan Shankar Raja", "U1's cult-classic Tamil youth anthems and heartbreak melodies.", "Composers & Singers", 0xFF8B5CF6L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/6AiX12wXdXFoGJ2vk8zBjy/en", "37i9dQZF1DZ06evO3TcHDq", "Yuvan Shankar Raja tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-harris", "This Is Harris Jayaraj", "Silky acoustic guitars and glossy 2000s Tamil hits.", "Composers & Singers", 0xFF0EA5E9L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/29aw5YCdIw2FEXYyAJZI8l/en", "37i9dQZF1DZ06evO1dEqta", "Harris Jayaraj tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-gv-prakash", "This Is G.V. Prakash", "Signature melodies and folk hits from G.V. Prakash Kumar.", "Composers & Singers", 0xFF6366F1L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/5VVN3xZw1i2qihfITZlvCZ/en", "37i9dQZF1DZ06evO3uUCuI", "G.V. Prakash Kumar tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-sana", "This Is Santhosh Narayanan", "SaNa's distinctive brass, folk-rock & indie Tamil scores.", "Composers & Singers", 0xFFF97316L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/5FVBduYaeVBb6JIghza7v6/en", "37i9dQZF1DZ06evO3lhE0Q", "Santhosh Narayanan tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-sai", "This Is Sai Abhyankkar", "Katchi Sera, Aasa Kooda, and viral Tamil pop sensations.", "Composers & Singers", 0xFF22C55EL, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/5jJrJU7VVmxQQLcLAmmxXc/en", "37i9dQZF1DZ06evO37Vn9O", "Sai Abhyankkar tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-spb", "This Is S.P. Balasubrahmanyam", "Legendary playback voice S.P.B.'s evergreen Tamil film songs.", "Composers & Singers", 0xFFEAB308L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/2ae6PxICSOZHvjqiCcgon8/en", "37i9dQZF1DZ06evO1ei1Qn", "S.P. Balasubrahmanyam tamil", 50, true),
-        SpotifyDirectoryItem("sp-this-is-sid", "This Is Sid Sriram", "Chart-topping Tamil romantic & soulful vocals by Sid Sriram.", "Composers & Singers", 0xFFA855F7L, "https://pickasso.spotifycdn.com/image/ab67c0de0000deef/dt/v1/img/thisisv3/7qjJw7ZM2ekDSahLXPjIlN/en", "37i9dQZF1DZ06evO4ovoG0", "Sid Sriram tamil", 50, true),
-
-        // Era
-        SpotifyDirectoryItem("sp-all-out-10s-tamil", "All Out 10s Tamil", "The biggest Kollywood chartbusters from 2010 to 2019.", "Era", 0xFF10B981L, "https://i.scdn.co/image/ab67706f00000002b7885eba38a1b38d150dca1c", "37i9dQZF1DXbri690Qnqkm", "tamil 2010s hits", 75, true),
-        SpotifyDirectoryItem("sp-tamil-2000s", "All Out 00s Tamil", "2000s Kollywood nostalgia — Ghilli, Minnale & Vaaranam Aayiram.", "Era", 0xFFF97316L, "https://i.scdn.co/image/ab67706f00000002b53efcbe5f20236adf7a0018", "37i9dQZF1DWTnDuST8OorZ", "tamil 2000s hits", 100, true),
-        SpotifyDirectoryItem("sp-00s-romance-tamil", "00s Romance Tamil", "Golden era of 2000s Tamil love songs by Harris, Yuvan & Rahman.", "Era", 0xFFEC4899L, "https://i.scdn.co/image/ab67706f000000028d54222dafe9093891f19da0", "37i9dQZF1DX1UGmKmt2DtZ", "2000s tamil romance", 100, true),
-        SpotifyDirectoryItem("sp-tamil-90s", "All Out 90s Tamil", "Golden 1990s Tamil cinema evergreens from Roja to Padayappa.", "Era", 0xFFA855F7L, "https://i.scdn.co/image/ab67706f00000002be94cf119771a3d3827f081d", "37i9dQZF1DWTgirUMN05o2", "tamil 1990s hits", 75, true),
-        SpotifyDirectoryItem("sp-all-out-80s-tamil", "All Out 80s Tamil", "80s Tamil cinema hits ruled by Ilaiyaraaja, S.P.B. & S. Janaki.", "Era", 0xFFEAB308L, "https://i.scdn.co/image/ab67706f0000000237639fe238b631013341cf5d", "37i9dQZF1DX99RE1bJcD5N", "80s tamil hits", 75, true)
-    )
+    val SPOTIFY_DIRECTORY: List<SpotifyDirectoryItem> by lazy {
+        SpotifyTamilDirectory.ITEMS + SpotifyRegionalDirectory.ITEMS
+    }
 
     private fun fb(
         id: String,

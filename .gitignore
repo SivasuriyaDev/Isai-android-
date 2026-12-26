@@ -1,5 +1,12 @@
 node_modules/
 build/
+app/build/
+.gradle/
+.kotlin/
+.cxx/
+.build-outputs/
+apk-output/
+local.properties
 dist/
 coverage/
 /data/
@@ -10,6 +17,6 @@ coverage/
 *.log
 .env*
 !.env.example
-android/
 *.jks
 *.keystore
+!debug.keystore.base64

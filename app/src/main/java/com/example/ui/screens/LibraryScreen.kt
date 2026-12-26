@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.TamilCatalogData
 import com.example.model.PlayingPlaylistContext
 import com.example.model.Playlist
 import com.example.ui.MainViewModel
@@ -68,6 +70,7 @@ import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.util.Locale
 
 @Composable
 fun LibraryScreen(
@@ -76,7 +79,8 @@ fun LibraryScreen(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenLikedPlaylist: () -> Unit,
     onPickLocalAudioFiles: () -> Unit,
-    onOpenArtist: (String) -> Unit
+    onOpenArtist: (String) -> Unit,
+    onExportM3U: (Playlist) -> Unit
 ) {
     val customPlaylists by viewModel.customPlaylists.collectAsState()
     val autoPlaylists by viewModel.autoPlaylists.collectAsState()
@@ -92,9 +96,32 @@ fun LibraryScreen(
     val offlineSongs = remember(offlineMap) {
         offlineMap.values.map { it.toSong() }
     }
+    val offlinePlaylists = remember(offlineMap, customPlaylists, autoPlaylists) {
+        val grouped = offlineMap.values.filter { !it.playlistId.isNullOrBlank() }
+            .groupBy { it.playlistId!! }
+        grouped.map { (pid, entities) ->
+            val knownPl = (customPlaylists + autoPlaylists).firstOrNull { it.id == pid }
+            val dirItem = TamilCatalogData.SPOTIFY_DIRECTORY.firstOrNull { it.id == pid }
+            val songs = entities.map { it.toSong() }
+            val sizeBytes = entities.sumOf { it.sizeBytes }
+            val mbLabel = String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
+            Playlist(
+                id = pid,
+                name = knownPl?.name ?: dirItem?.name ?: entities.first().album.ifBlank { "Offline Playlist" },
+                description = "",
+                coverUrl = knownPl?.coverUrl ?: dirItem?.coverUrl ?: entities.firstOrNull()?.imageUrl,
+                accentColor = knownPl?.accentColor ?: dirItem?.accentColor ?: 0xFF1DB954L,
+                isAuto = knownPl?.isAuto ?: false,
+                isSpotifyMatched = dirItem != null || knownPl?.isSpotifyMatched == true,
+                spotifyPlaylistId = knownPl?.spotifyPlaylistId ?: dirItem?.spotifyPlaylistId,
+                sourceNote = mbLabel,
+                songs = songs
+            )
+        }
+    }
     val totalOfflineMb = remember(offlineMap) {
         val bytes = offlineMap.values.sumOf { it.sizeBytes }
-        String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     LazyColumn(
@@ -198,7 +225,7 @@ fun LibraryScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Liked Songs", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Text(
-                                "${likedSongs.size} saved Tamil tracks",
+                                "${likedSongs.size} liked tracks",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -255,12 +282,12 @@ fun LibraryScreen(
                             Icon(Icons.Rounded.CloudDone, null, tint = EmeraldPrimary, modifier = Modifier.size(24.dp))
                             Column {
                                 Text(
-                                    "${offlineSongs.size} Offline Tracks Ready",
+                                    "${offlineSongs.size} Offline Tracks",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    "Device Storage: $totalOfflineMb · C++ DSP enabled",
+                                    "$totalOfflineMb used",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -281,32 +308,50 @@ fun LibraryScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "Tap the menu on any song or playlist to download 320 kbps AAC files for offline listening.",
+                            "No offline downloads yet",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextMuted
                         )
                     }
                 }
             } else {
-                items(offlineSongs, key = { "off_${it.id}" }) { song ->
-                    TrackRow(
-                        song = song,
-                        isCurrent = playback.currentSong?.id == song.id,
-                        isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
-                        isLiked = likedSongs.any { it.id == song.id },
-                        isOffline = true,
-                        isDownloading = activeDownloads.contains(song.id),
-                        onClick = {
-                            viewModel.playSong(song, offlineSongs, PlayingPlaylistContext("offline", "Offline Downloads"))
-                        },
-                        onToggleLike = { viewModel.toggleLike(song) },
-                        onDownloadClick = { viewModel.downloadSong(song) },
-                        onAddToPlaylist = { viewModel.setSongForPlaylistModal(song) },
-                        onAddToQueue = { viewModel.playback.addToQueue(song) },
-                        onOpenArtist = onOpenArtist,
-                        onOpenDsp = { viewModel.setShowDspStudio(true) },
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
+                if (offlinePlaylists.isNotEmpty()) {
+                    item { SectionHeader(title = "Offline Playlists (${offlinePlaylists.size})") }
+                    items(offlinePlaylists, key = { "offpl_${it.id}" }) { pl ->
+                        OfflinePlaylistRow(
+                            playlist = pl,
+                            onClick = { onOpenPlaylist(pl) },
+                            onSaveLocalFile = { onExportM3U(pl) },
+                            onDelete = { viewModel.deleteOfflinePlaylist(pl.id, pl.name) }
+                        )
+                    }
+                }
+
+                if (offlineSongs.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SectionHeader(title = "Offline Tracks (${offlineSongs.size})")
+                    }
+                    items(offlineSongs, key = { "off_${it.id}" }) { song ->
+                        TrackRow(
+                            song = song,
+                            isCurrent = playback.currentSong?.id == song.id,
+                            isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
+                            isLiked = likedSongs.any { it.id == song.id },
+                            isOffline = true,
+                            isDownloading = activeDownloads.contains(song.id),
+                            onClick = {
+                                viewModel.playSong(song, offlineSongs, PlayingPlaylistContext("offline", "Offline Downloads"))
+                            },
+                            onToggleLike = { viewModel.toggleLike(song) },
+                            onDownloadClick = { viewModel.downloadSong(song) },
+                            onAddToPlaylist = { viewModel.setSongForPlaylistModal(song) },
+                            onAddToQueue = { viewModel.playback.addToQueue(song) },
+                            onOpenArtist = onOpenArtist,
+                            onOpenDsp = { viewModel.setShowDspStudio(true) },
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -318,7 +363,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth().padding(32.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Your recently played Tamil tracks will appear here.", color = TextMuted)
+                        Text("No recently played tracks yet", color = TextMuted)
                     }
                 }
             } else {
@@ -411,6 +456,69 @@ private fun LibraryPlaylistRow(
             IconButton(onClick = onDelete) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = TextMuted)
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflinePlaylistRow(
+    playlist: Playlist,
+    onClick: () -> Unit,
+    onSaveLocalFile: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("offline_playlist_row_${playlist.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CoverArt(
+            url = playlist.coverUrl,
+            title = playlist.name,
+            modifier = Modifier.size(56.dp),
+            shape = RoundedCornerShape(10.dp),
+            accentColor = playlist.accentColor
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val sizeSuffix = playlist.sourceNote?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+            Text(
+                text = "${playlist.songs.size} tracks$sizeSuffix",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(
+            onClick = onSaveLocalFile,
+            modifier = Modifier.testTag("offline_save_file_${playlist.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FileDownload,
+                contentDescription = "Save playlist file locally",
+                tint = EmeraldPrimary
+            )
+        }
+        IconButton(
+            onClick = onDelete,
+            modifier = Modifier.testTag("offline_delete_pl_${playlist.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = "Remove offline playlist",
+                tint = TextMuted
+            )
         }
     }
 }

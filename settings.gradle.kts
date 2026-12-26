@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "IsaiStream"
+rootProject.name = "Isai"
 include(":app")
