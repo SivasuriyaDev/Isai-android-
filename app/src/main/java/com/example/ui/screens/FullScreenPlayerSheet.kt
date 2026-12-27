@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.media.AudioManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -26,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Equalizer
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,12 +66,14 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.TamilMatching
 import com.example.model.RepeatMode
 import com.example.ui.MainViewModel
@@ -93,6 +100,7 @@ fun FullScreenPlayerDialog(
     val likedSongs by viewModel.likedSongs.collectAsState()
     val offlineMap by viewModel.offlineTracksMap.collectAsState()
     val dspState by viewModel.dspState.collectAsState()
+    val deviceVolume by viewModel.deviceVolume.collectAsState()
 
     val song = playback.currentSong
     if (song == null) {
@@ -118,6 +126,10 @@ fun FullScreenPlayerDialog(
         label = "art_scale"
     )
 
+    var isDraggingVolume by remember { mutableStateOf(false) }
+    var dragVolumeFraction by remember { mutableFloatStateOf(deviceVolume.fraction) }
+    val displayVolumeFraction = if (isDraggingVolume) dragVolumeFraction else deviceVolume.fraction
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -125,6 +137,11 @@ fun FullScreenPlayerDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.volumeControlStream = AudioManager.STREAM_MUSIC
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -459,7 +476,62 @@ fun FullScreenPlayerDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Synced Device Media Volume Control Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { viewModel.toggleAppVolumeMute() },
+                        modifier = Modifier.testTag("player_volume_mute_btn")
+                    ) {
+                        val volumeIcon = when {
+                            displayVolumeFraction <= 0.001f -> Icons.AutoMirrored.Rounded.VolumeOff
+                            displayVolumeFraction < 0.45f -> Icons.AutoMirrored.Rounded.VolumeDown
+                            else -> Icons.AutoMirrored.Rounded.VolumeUp
+                        }
+                        Icon(
+                            imageVector = volumeIcon,
+                            contentDescription = if (displayVolumeFraction <= 0.001f) "Unmute volume" else "Mute volume",
+                            tint = if (displayVolumeFraction <= 0.001f) TextMuted else TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Slider(
+                        value = displayVolumeFraction,
+                        onValueChange = { next ->
+                            isDraggingVolume = true
+                            dragVolumeFraction = next
+                            viewModel.setAppVolumeFraction(next)
+                        },
+                        onValueChangeFinished = {
+                            isDraggingVolume = false
+                            viewModel.refreshDeviceVolume()
+                        },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = TextPrimary,
+                            activeTrackColor = EmeraldPrimary,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("player_volume_slider")
+                    )
+                    Text(
+                        text = "${(displayVolumeFraction * 100f).toInt().coerceIn(0, 100)}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Bottom Utility Row
                 Row(

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.audio.AudioOutputRoute
 import com.example.audio.DetectedAudioOutput
+import com.example.audio.DeviceVolumeState
 import com.example.audio.DspState
 import com.example.audio.NativeDspBridge
 import com.example.audio.PlaybackController
@@ -78,6 +79,9 @@ class MainViewModel(
 
     val currentAudioOutput: StateFlow<DetectedAudioOutput> =
         container.audioOutputDetector.currentOutput
+
+    val deviceVolume: StateFlow<DeviceVolumeState> =
+        container.deviceVolumeController.volumeState
 
     val autoDspOutputEnabled: StateFlow<Boolean> = prefsStore.autoDspOutputFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -527,6 +531,18 @@ class MainViewModel(
         val output = currentAudioOutput.value
         lastAutoAppliedRoute = output.route
         applyAutoOptimizationForRoute(output.route, showToast = true)
+    }
+
+    fun setAppVolumeFraction(fraction: Float) {
+        container.deviceVolumeController.setVolumeFraction(fraction)
+    }
+
+    fun toggleAppVolumeMute() {
+        container.deviceVolumeController.toggleMute()
+    }
+
+    fun refreshDeviceVolume() {
+        container.deviceVolumeController.refresh()
     }
 
     private fun applyAutoOptimizationForRoute(route: AudioOutputRoute, showToast: Boolean) {

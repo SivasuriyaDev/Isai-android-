@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import com.example.audio.AudioOutputDetector
+import com.example.audio.DeviceVolumeController
 import com.example.audio.NativeDspBridge
 import com.example.audio.PlaybackController
 import com.example.data.GaanaService
@@ -26,6 +27,8 @@ class AppContainer(context: Context) {
     val dspPreferencesStore by lazy { DspPreferencesStore(context) }
 
     val audioOutputDetector by lazy { AudioOutputDetector(context) }
+
+    val deviceVolumeController by lazy { DeviceVolumeController(context) }
 
     val jioSaavnService by lazy { JioSaavnService() }
 
