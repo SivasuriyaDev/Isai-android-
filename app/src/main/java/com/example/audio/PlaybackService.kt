@@ -20,6 +20,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.IsaiStreamApp
 import com.example.MainActivity
+import com.example.R
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -134,7 +135,12 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_stat_isai)
+            }
+        setMediaNotificationProvider(notificationProvider)
 
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)

@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import com.example.data.local.IsaiDao
 import com.example.data.local.OfflineTrackEntity
 import com.example.model.Playlist
@@ -11,9 +13,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -96,31 +100,45 @@ class OfflineDownloadManager(
                 TamilMatching.isPreviewAudioUrl(targetUrl)
             ) {
                 if (targetUrl.startsWith("file://")) return@withContext true
-                val resolved = jioSaavnService.resolveSongAudio(
-                    title = song.title,
-                    artist = song.artist,
-                    album = song.album,
-                    targetLanguage = song.language
-                )
-                if (resolved.found && resolved.streamUrl.isNotBlank() && !resolved.isPreview && !TamilMatching.isPreviewAudioUrl(resolved.streamUrl)) {
-                    targetUrl = resolved.streamUrl
-                    audioFormat = resolved.audioFormat
-                    if (!resolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, resolved.artwork)
-                    if (resolved.durationSec != null && resolved.durationSec > 0) resolvedDur = resolved.durationSec
+                val cached = dao.getCachedStream(key)
+                if (cached != null &&
+                    cached.streamUrl.isNotBlank() &&
+                    !cached.streamUrl.contains(".m3u8", ignoreCase = true) &&
+                    !TamilMatching.isPreviewAudioUrl(cached.streamUrl)
+                ) {
+                    targetUrl = cached.streamUrl
+                    audioFormat = cached.audioFormat
+                    if (!cached.artworkUrl.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, cached.artworkUrl)
+                    if (cached.durationSec != null && cached.durationSec > 0) resolvedDur = cached.durationSec
                 } else {
-                    val gaanaResolved = gaanaService.resolveSongAudio(
+                    val resolved = jioSaavnService.resolveSongAudio(
                         title = song.title,
                         artist = song.artist,
                         album = song.album,
-                        targetLanguage = song.language
+                        targetLanguage = song.language,
+                        targetDurationSec = song.durationSec.takeIf { it > 45 }
                     )
-                    if (gaanaResolved.found && gaanaResolved.streamUrl.isNotBlank() && !gaanaResolved.streamUrl.contains(".m3u8", ignoreCase = true)) {
-                        targetUrl = gaanaResolved.streamUrl
-                        audioFormat = gaanaResolved.audioFormat
-                        if (!gaanaResolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, gaanaResolved.artwork)
-                        if (gaanaResolved.durationSec != null && gaanaResolved.durationSec > 0) resolvedDur = gaanaResolved.durationSec
+                    if (resolved.found && resolved.streamUrl.isNotBlank() && !resolved.isPreview && !TamilMatching.isPreviewAudioUrl(resolved.streamUrl)) {
+                        targetUrl = resolved.streamUrl
+                        audioFormat = resolved.audioFormat
+                        if (!resolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, resolved.artwork)
+                        if (resolved.durationSec != null && resolved.durationSec > 0) resolvedDur = resolved.durationSec
                     } else {
-                        return@withContext false
+                        val gaanaResolved = gaanaService.resolveSongAudio(
+                            title = song.title,
+                            artist = song.artist,
+                            album = song.album,
+                            targetLanguage = song.language,
+                            targetDurationSec = song.durationSec.takeIf { it > 45 }
+                        )
+                        if (gaanaResolved.found && gaanaResolved.streamUrl.isNotBlank() && !gaanaResolved.streamUrl.contains(".m3u8", ignoreCase = true)) {
+                            targetUrl = gaanaResolved.streamUrl
+                            audioFormat = gaanaResolved.audioFormat
+                            if (!gaanaResolved.artwork.isNullOrBlank()) resolvedArt = TamilMatching.preferTrackArtwork(song.imageUrl, gaanaResolved.artwork)
+                            if (gaanaResolved.durationSec != null && gaanaResolved.durationSec > 0) resolvedDur = gaanaResolved.durationSec
+                        } else {
+                            return@withContext false
+                        }
                     }
                 }
             }
@@ -195,7 +213,7 @@ class OfflineDownloadManager(
     }
 
     suspend fun downloadPlaylist(playlist: Playlist): Int {
-        val songs = playlist.songs.take(50)
+        val songs = playlist.songs
         if (songs.isEmpty()) return 0
         var downloaded = 0
         songs.forEachIndexed { idx, song ->
@@ -229,5 +247,207 @@ class OfflineDownloadManager(
     suspend fun clearAllDownloads() = withContext(Dispatchers.IO) {
         offlineDir.listFiles()?.forEach { it.delete() }
         dao.deleteAllOfflineTracks()
+    }
+
+    suspend fun exportAllOfflineToTree(
+        treeUri: Uri,
+        playlistNamesById: Map<String, String>,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val allTracks = dao.observeOfflineTracks().first()
+            .filter { File(it.localFilePath).let { f -> f.exists() && f.length() > 4096L } }
+        if (allTracks.isEmpty()) return@withContext 0 to 0
+
+        val resolver = context.contentResolver
+        val treeRootDocUri = DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri)
+        )
+        val appFolderUri = findOrCreateFolder(treeRootDocUri, treeUri, "Isai_Offline_Playlists")
+            ?: return@withContext 0 to 0
+
+        val grouped = allTracks.groupBy { it.playlistId?.takeIf { id -> id.isNotBlank() } ?: "_singles" }
+        val totalTracks = allTracks.size
+        var completedTracks = 0
+        var exportedTracks = 0
+        var exportedPlaylists = 0
+        val usedFolderNames = mutableSetOf<String>()
+
+        for ((pid, entities) in grouped) {
+            val rawName = playlistNamesById[pid]
+                ?: if (pid == "_singles") "Single Tracks"
+                else entities.firstOrNull()?.album?.takeIf { it.isNotBlank() } ?: pid
+            val baseFolderName = sanitizeFileName(rawName)
+            var folderName = baseFolderName
+            var folderIdx = 2
+            while (!usedFolderNames.add(folderName.lowercase(Locale.US))) {
+                folderName = "${baseFolderName}_$folderIdx"
+                folderIdx++
+            }
+
+            val playlistFolderUri = findOrCreateFolder(appFolderUri, treeUri, folderName) ?: continue
+            val existingChildren = listChildDocuments(playlistFolderUri, treeUri)
+            val m3uBuilder = StringBuilder("#EXTM3U\n")
+            val usedFileNames = mutableSetOf<String>()
+            var playlistExportedCount = 0
+
+            for (track in entities) {
+                val srcFile = File(track.localFilePath)
+                if (!srcFile.exists() || srcFile.length() <= 4096L) {
+                    completedTracks++
+                    onProgress?.invoke(completedTracks, totalTracks)
+                    continue
+                }
+
+                val safeTitle = sanitizeFileName(track.title)
+                val safeArtist = sanitizeFileName(track.artist.split(",", "&").firstOrNull()?.trim().orEmpty())
+                val stem = if (safeArtist.isNotBlank() && safeArtist != "Untitled") {
+                    "$safeTitle - $safeArtist".take(80)
+                } else {
+                    safeTitle
+                }
+                var fileName = "$stem.m4a"
+                var fileIdx = 2
+                while (!usedFileNames.add(fileName.lowercase(Locale.US))) {
+                    fileName = "${stem}_$fileIdx.m4a"
+                    fileIdx++
+                }
+
+                val docUri = getOrCreateDocument(
+                    parentDocUri = playlistFolderUri,
+                    existingChildren = existingChildren,
+                    mimeType = "audio/mp4",
+                    displayName = fileName
+                )
+                if (docUri != null) {
+                    val copied = runCatching {
+                        FileInputStream(srcFile).use { input ->
+                            resolver.openOutputStream(docUri, "wt")?.use { output ->
+                                input.copyTo(output, bufferSize = 32 * 1024)
+                                output.flush()
+                            } ?: error("Cannot open output stream")
+                        }
+                    }.isSuccess
+                    if (copied) {
+                        exportedTracks++
+                        playlistExportedCount++
+                        m3uBuilder.append("#EXTINF:${track.durationSec},${track.artist} - ${track.title}\n")
+                        m3uBuilder.append("$fileName\n")
+                    }
+                }
+                completedTracks++
+                onProgress?.invoke(completedTracks, totalTracks)
+            }
+
+            if (playlistExportedCount > 0) {
+                val m3uName = "$folderName.m3u"
+                val m3uDocUri = getOrCreateDocument(
+                    parentDocUri = playlistFolderUri,
+                    existingChildren = existingChildren,
+                    mimeType = "audio/x-mpegurl",
+                    displayName = m3uName
+                ) ?: getOrCreateDocument(
+                    parentDocUri = playlistFolderUri,
+                    existingChildren = existingChildren,
+                    mimeType = "text/plain",
+                    displayName = m3uName
+                )
+                if (m3uDocUri != null) {
+                    runCatching {
+                        resolver.openOutputStream(m3uDocUri, "wt")?.use { output ->
+                            output.write(m3uBuilder.toString().toByteArray(Charsets.UTF_8))
+                            output.flush()
+                        }
+                    }
+                }
+                exportedPlaylists++
+            }
+        }
+
+        exportedTracks to exportedPlaylists
+    }
+
+    private fun sanitizeFileName(name: String): String {
+        return name
+            .replace(Regex("[/\\\\:*?\"<>|\\r\\n]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.')
+            .take(64)
+            .ifBlank { "Untitled" }
+    }
+
+    private fun listChildDocuments(parentDocUri: Uri, treeUri: Uri): MutableMap<String, Pair<Uri, String>> {
+        val result = mutableMapOf<String, Pair<Uri, String>>()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            treeUri,
+            DocumentsContract.getDocumentId(parentDocUri)
+        )
+        runCatching {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (idIdx < 0 || nameIdx < 0) continue
+                    val docId = cursor.getString(idIdx) ?: continue
+                    val displayName = cursor.getString(nameIdx) ?: continue
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    result[displayName.lowercase(Locale.US)] = childUri to mime
+                }
+            }
+        }
+        return result
+    }
+
+    private fun findOrCreateFolder(parentDocUri: Uri, treeUri: Uri, folderName: String): Uri? {
+        val existing = listChildDocuments(parentDocUri, treeUri)[folderName.lowercase(Locale.US)]
+        if (existing != null && existing.second == DocumentsContract.Document.MIME_TYPE_DIR) {
+            return existing.first
+        }
+        return runCatching {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                folderName
+            )
+        }.getOrNull()
+    }
+
+    private fun getOrCreateDocument(
+        parentDocUri: Uri,
+        existingChildren: MutableMap<String, Pair<Uri, String>>,
+        mimeType: String,
+        displayName: String
+    ): Uri? {
+        val key = displayName.lowercase(Locale.US)
+        val existing = existingChildren[key]
+        if (existing != null && existing.second != DocumentsContract.Document.MIME_TYPE_DIR) {
+            return existing.first
+        }
+        val created = runCatching {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                mimeType,
+                displayName
+            )
+        }.getOrNull()
+        if (created != null) {
+            existingChildren[key] = created to mimeType
+        }
+        return created
     }
 }

@@ -123,6 +123,12 @@ class MainViewModel(
     private val _isImportingSpotify = MutableStateFlow(false)
     val isImportingSpotify: StateFlow<Boolean> = _isImportingSpotify.asStateFlow()
 
+    private val _isExportingAllOffline = MutableStateFlow(false)
+    val isExportingAllOffline: StateFlow<Boolean> = _isExportingAllOffline.asStateFlow()
+
+    private val _offlineExportStatus = MutableStateFlow<String?>(null)
+    val offlineExportStatus: StateFlow<String?> = _offlineExportStatus.asStateFlow()
+
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents = _toastEvents.asSharedFlow()
 
@@ -204,6 +210,41 @@ class MainViewModel(
         viewModelScope.launch {
             repository.offlineManager.clearAllDownloads()
             notify("Cleared all offline audio files")
+        }
+    }
+
+    fun exportAllOfflinePlaylistsToFolder(treeUri: Uri) {
+        if (_isExportingAllOffline.value) {
+            notify("Export is already in progress...")
+            return
+        }
+        viewModelScope.launch {
+            _isExportingAllOffline.value = true
+            _offlineExportStatus.value = "Preparing offline playlists..."
+            try {
+                val namesMap = buildMap {
+                    repository.directoryItems.forEach { put(it.id, it.name) }
+                    autoPlaylists.value.forEach { put(it.id, it.name) }
+                    customPlaylists.value.forEach { put(it.id, it.name) }
+                }
+                val (tracks, playlists) = repository.offlineManager.exportAllOfflineToTree(
+                    treeUri = treeUri,
+                    playlistNamesById = namesMap,
+                    onProgress = { completed, total ->
+                        _offlineExportStatus.value = "Saving $completed / $total tracks..."
+                    }
+                )
+                if (tracks == 0) {
+                    notify("No offline audio files found to save.")
+                } else {
+                    notify("Saved $tracks tracks across $playlists playlist(s) to Isai_Offline_Playlists")
+                }
+            } catch (e: Throwable) {
+                notify("Could not save offline playlists: ${e.message ?: "unknown error"}")
+            } finally {
+                _isExportingAllOffline.value = false
+                _offlineExportStatus.value = null
+            }
         }
     }
 
@@ -395,7 +436,8 @@ class MainViewModel(
             _isImportingSpotify.value = false
             if (pl != null) {
                 _showImportSpotifyModal.value = false
-                notify("Imported \"${pl.name}\" (${pl.songs.size} tracks)")
+                val langTag = pl.language?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                notify("Imported \"${pl.name}\" (${pl.songs.size} tracks$langTag)")
                 onImported(pl)
             } else {
                 notify("Could not import that Spotify link. Try another playlist URL.")

@@ -142,12 +142,12 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         val previewPainter = if (LocalInspectionMode.current) {
-                            painterResource(id = R.drawable.isai_app_icon_1798315150953)
+                            painterResource(id = R.drawable.isai_restored_icon_1798353245788)
                         } else {
                             null
                         }
                         AsyncImage(
-                            model = R.drawable.isai_app_icon_1798315150953,
+                            model = R.drawable.isai_restored_icon_1798353245788,
                             contentDescription = "Isai logo",
                             placeholder = previewPainter,
                             error = previewPainter,

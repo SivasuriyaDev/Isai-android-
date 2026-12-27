@@ -74,7 +74,9 @@ data class Playlist(
     val sourceNote: String? = null,
     val autoRule: AutoPlaylistRule? = null,
     val songs: List<Song> = emptyList(),
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val language: String? = null,
+    val category: String? = null
 )
 
 data class SpotifyDirectoryItem(

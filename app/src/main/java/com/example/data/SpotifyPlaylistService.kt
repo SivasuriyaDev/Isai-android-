@@ -60,15 +60,79 @@ class SpotifyPlaylistService {
     fun inferLanguageFromPlaylistName(name: String): String {
         val lower = name.lowercase(Locale.US)
         return when {
-            lower.contains("malayalam") || lower.contains("mollywood") || lower.contains("kerala") -> "malayalam"
-            lower.contains("telugu") || lower.contains("tollywood") -> "telugu"
-            lower.contains("kannada") || lower.contains("sandalwood") -> "kannada"
-            lower.contains("tamil") || lower.contains("kollywood") || lower.contains("anirudh") ||
-                lower.contains("yuvan") || lower.contains("ilaiyaraaja") -> "tamil"
-            lower.contains("hindi") || lower.contains("bollywood") || lower.contains("arijit") -> "hindi"
-            lower.contains("english") || lower.contains("today's top") || lower.contains("viral hits") -> "english"
+            lower.contains("[ml]") || lower.contains("malayalam") || lower.contains("mollywood") ||
+                lower.contains("kerala") || lower.contains("malayali") || lower.contains("kochi") -> "malayalam"
+            lower.contains("[te]") || lower.contains("telugu") || lower.contains("tollywood") ||
+                lower.contains("hyderabad") -> "telugu"
+            lower.contains("[kn]") || lower.contains("kannada") || lower.contains("sandalwood") ||
+                lower.contains("bengaluru") || lower.contains("bangalore") -> "kannada"
+            lower.contains("[ta]") || lower.contains("tamil") || lower.contains("kollywood") ||
+                lower.contains("chennai") || lower.contains("anirudh") || lower.contains("yuvan") ||
+                lower.contains("ilaiyaraaja") || lower.contains("harris jayaraj") || lower.contains("g.v. prakash") ||
+                lower.contains("santhosh narayanan") -> "tamil"
+            lower.contains("[hi]") || lower.contains("hindi") || lower.contains("bollywood") ||
+                lower.contains("arijit") || lower.contains("desibeats") -> "hindi"
+            lower.contains("[en]") || lower.contains("english") || lower.contains("today's top") ||
+                lower.contains("viral hits") || lower.contains("billboard") || lower.contains("global top") ||
+                lower.contains("pop hits") -> "english"
             else -> "all"
         }
+    }
+
+    fun inferCategoryFromPlaylistName(name: String): String {
+        val lower = name.lowercase(Locale.US)
+        return when {
+            Regex("""(90s|2000s|00s|2010s|10s|80s|retro|evergreen|classic|oldies|gold)""").containsMatchIn(lower) -> "Era"
+            Regex("""(party|dance|mass|hip hop|rap|bgm|workout|gym|kuthu|club|banger|phonk)""").containsMatchIn(lower) -> "Party & BGM"
+            Regex("""(love|romantic|melody|sad|heartbreak|chill|lofi|lo-fi|acoustic|duet|night drive|travel|feel good|sleep)""").containsMatchIn(lower) -> "Romance & Chill"
+            Regex("""(this is|best of|essential|composer|singer|hits of|all time|favourite|favorite|special)""").containsMatchIn(lower) -> "Composers & Singers"
+            else -> "Trending"
+        }
+    }
+
+    fun detectPlaylistLanguageFromTracks(playlistName: String, tracks: List<Song>): String {
+        val fromName = inferLanguageFromPlaylistName(playlistName)
+        if (fromName != "all") return fromName
+        if (tracks.isEmpty()) return "all"
+
+        val scores = mutableMapOf(
+            "tamil" to 0,
+            "malayalam" to 0,
+            "telugu" to 0,
+            "kannada" to 0,
+            "hindi" to 0,
+            "english" to 0
+        )
+
+        val artistHints = mapOf(
+            "tamil" to listOf("anirudh", "a.r. rahman", "ilaiyaraaja", "yuvan", "harris jayaraj", "g. v. prakash", "g.v. prakash", "santhosh narayanan", "dhanush", "vijay", "karthik", "spb", "shreya ghoshal", "sid sriram", "pradeep kumar", "d. imman", "hiphop tamizha", "sai abhyankkar"),
+            "malayalam" to listOf("sushin shyam", "jakes bejoy", "hesham abdul", "vishnu vijay", "shaan rahman", "gopi sundar", "bijibal", "k. s. chithra", "vineeth sreenivasan", "job kurian", "dabzee", "fejo", "vedan", "mg sreekumar", "k. j. yesudas", "vidyasagar", "ouuseppachan", "rex vijayan", "govind vasantha", "deepak dev"),
+            "telugu" to listOf("devi sri prasad", "thaman", "m. m. keeravani", "bheems", "ramajogayya", "chandrabose", "sirivennela", "anurag kulkarni", "ram miriyala", "mangli", "manisharma", "rp patnaik", "mickey j meyer", "gopi sunder", "allu arjun", "prabhas", "mahesh babu"),
+            "kannada" to listOf("arjun janya", "ravi basrur", "charan raj", "b. ajaneesh", "v. harikrishna", "mano murthy", "raghu dixit", "sonu nigam", "vijay prakash", "sanjith hegde", "chandan shetty", "vasuki vaibhav", "puneeth", "yash", "hamsalekha", "gurukiran"),
+            "hindi" to listOf("arijit singh", "pritam", "vishal-shekhar", "shankar-ehsaan-loy", "atif aslam", "jubin nautiyal", "amit trivedi", "badshah", "yo yo honey", "sachin-jigar", "tanishk bagchi", "sachet", "armaan malik", "neha kakkar", "mohit chauhan", "k.k.", "kumar sanu", "udit narayan"),
+            "english" to listOf("the weeknd", "taylor swift", "ed sheeran", "drake", "billie eilish", "dua lipa", "bruno mars", "coldplay", "imagine dragons", "justin bieber", "ariana grande", "post malone", "eminem", "kendrick lamar", "olivia rodrigo", "sabrina carpenter", "travis scott", "charlie puth", "shawn mendes", "lana del rey", "maroon 5", "linkin park", "alan walker", "avicii", "calvin harris")
+        )
+
+        for (track in tracks.take(40)) {
+            val combined = "${track.title} ${track.artist}".lowercase(Locale.US)
+            for (ch in track.title) {
+                when (ch) {
+                    in '\u0B80'..'\u0BFF' -> scores["tamil"] = (scores["tamil"] ?: 0) + 5
+                    in '\u0D00'..'\u0D7F' -> scores["malayalam"] = (scores["malayalam"] ?: 0) + 5
+                    in '\u0C00'..'\u0C7F' -> scores["telugu"] = (scores["telugu"] ?: 0) + 5
+                    in '\u0C80'..'\u0CFF' -> scores["kannada"] = (scores["kannada"] ?: 0) + 5
+                    in '\u0900'..'\u097F' -> scores["hindi"] = (scores["hindi"] ?: 0) + 5
+                }
+            }
+            for ((lang, hints) in artistHints) {
+                if (hints.any { combined.contains(it) }) {
+                    scores[lang] = (scores[lang] ?: 0) + (if (lang == "english") 3 else 2)
+                }
+            }
+        }
+
+        val best = scores.maxByOrNull { it.value } ?: return "all"
+        return if (best.value >= 4) best.key else "all"
     }
 
     fun extractSpotifyTrackId(uriOrUrl: String?): String? {

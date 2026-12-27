@@ -443,6 +443,29 @@ class MusicRepository(
         }
     }
 
+    private suspend fun detectLanguageBySamplingJioSaavn(tracks: List<Song>): String {
+        val sample = tracks.take(5)
+        if (sample.isEmpty()) return "all"
+        val supported = setOf("tamil", "malayalam", "telugu", "kannada", "hindi", "english")
+        val votes = HashMap<String, Int>()
+        val results = coroutineScope {
+            sample.map { t ->
+                async {
+                    val primaryArtist = t.artist.substringBefore(",").trim()
+                    val q = "${TamilMatching.cleanBaseTrackTitle(t.title)} $primaryArtist".trim()
+                    runCatching { jioSaavnService.searchRawCandidates(q, 3) }.getOrDefault(emptyList())
+                        .firstOrNull()?.language?.trim()?.lowercase(Locale.US).orEmpty()
+                }
+            }.awaitAll()
+        }
+        for (lang in results) {
+            if (lang in supported) {
+                votes[lang] = (votes[lang] ?: 0) + 1
+            }
+        }
+        return votes.maxByOrNull { it.value }?.key ?: "all"
+    }
+
     suspend fun importSpotifyUrl(input: String): Playlist? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
@@ -451,18 +474,38 @@ class MusicRepository(
             val extracted = spotifyService.fetchEmbedPlaylist(playlistId, language = null)
             if (extracted != null && extracted.tracks.isNotEmpty()) {
                 val cover = extracted.coverUrl ?: extracted.tracks.firstOrNull()?.imageUrl
-                val enrichedTracks = extracted.tracks.map { applySavedCache(it, cover) }
+                val detectedFromMeta = spotifyService.detectPlaylistLanguageFromTracks(extracted.name, extracted.tracks)
+                val detectedLang = if (detectedFromMeta != "all") {
+                    detectedFromMeta
+                } else {
+                    detectLanguageBySamplingJioSaavn(extracted.tracks)
+                }
+                val displayLang = if (detectedLang != "all") {
+                    detectedLang.replaceFirstChar { it.uppercase(Locale.US) }
+                } else {
+                    null
+                }
+                val detectedCategory = spotifyService.inferCategoryFromPlaylistName(extracted.name)
+                val taggedTracks = if (detectedLang != "all") {
+                    extracted.tracks.map { it.copy(language = detectedLang) }
+                } else {
+                    extracted.tracks
+                }
+                val enrichedTracks = taggedTracks.map { applySavedCache(it, cover) }
+                val langSuffix = if (displayLang != null) " · $displayLang" else ""
                 val playlist = Playlist(
                     id = "sp-imp-$playlistId-${System.currentTimeMillis()}",
                     name = extracted.name,
-                    description = "${enrichedTracks.size} tracks synced from Spotify",
+                    description = "${enrichedTracks.size} tracks$langSuffix synced from Spotify",
                     coverUrl = cover,
                     accentColor = 0xFF1DB954L,
                     isSpotifyMatched = true,
                     spotifyPlaylistId = playlistId,
                     spotifyUrl = "https://open.spotify.com/playlist/$playlistId",
-                    sourceNote = "${enrichedTracks.size} tracks · Spotify · JioSaavn & Gaana",
-                    songs = enrichedTracks
+                    sourceNote = "${enrichedTracks.size} tracks$langSuffix · Spotify · JioSaavn & Gaana",
+                    songs = enrichedTracks,
+                    language = displayLang,
+                    category = detectedCategory
                 )
                 dao.upsertPlaylist(CustomPlaylistEntity.fromPlaylist(playlist))
                 hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 60, playlistId = playlist.id)

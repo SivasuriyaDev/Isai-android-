@@ -353,8 +353,9 @@ fun TrackRow(
             Text(
                 text = song.title,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.5.sp,
+                    letterSpacing = (-0.15).sp
                 ),
                 color = if (isCurrent) EmeraldBright else TextPrimary,
                 maxLines = 1,

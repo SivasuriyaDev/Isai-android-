@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.TamilCatalogData
+import com.example.model.Playlist
 import com.example.model.SpotifyDirectoryItem
 import com.example.ui.MainViewModel
 import com.example.ui.components.CoverArt
@@ -67,13 +69,51 @@ import java.util.Locale
 fun ExploreSpotifyScreen(
     viewModel: MainViewModel,
     bottomContentPadding: Dp,
-    onOpenDirectoryPlaylist: (String) -> Unit
+    onOpenDirectoryPlaylist: (String) -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit
 ) {
     var selectedLanguage by remember { mutableStateOf("All") }
     var selectedCategory by remember { mutableStateOf("all") }
     var searchFilter by remember { mutableStateOf("") }
 
-    val allDirectory = TamilCatalogData.SPOTIFY_DIRECTORY
+    val customPlaylists by viewModel.customPlaylists.collectAsState()
+    val baseDirectory = TamilCatalogData.SPOTIFY_DIRECTORY
+
+    val importedById = remember(customPlaylists) {
+        customPlaylists.filter { it.isSpotifyMatched || it.id.startsWith("sp-imp-") || it.id.startsWith("sp-mix-") }
+            .associateBy { it.id }
+    }
+
+    val allDirectory = remember(baseDirectory, importedById) {
+        val baseSpotifyIds = baseDirectory.map { it.spotifyPlaylistId }.toSet()
+        val importedItems = importedById.values
+            .filter { pl -> pl.spotifyPlaylistId.isNullOrBlank() || pl.spotifyPlaylistId !in baseSpotifyIds }
+            .map { pl ->
+                val detectedLang = pl.language?.takeIf { it.isNotBlank() && !it.equals("all", ignoreCase = true) }
+                    ?: viewModel.repository.spotifyService.detectPlaylistLanguageFromTracks(pl.name, pl.songs)
+                        .takeIf { it != "all" }
+                        ?.replaceFirstChar { it.uppercase(Locale.US) }
+                    ?: pl.songs.firstOrNull { it.language.isNotBlank() && !it.language.equals("all", ignoreCase = true) }
+                        ?.language?.replaceFirstChar { it.uppercase(Locale.US) }
+                    ?: "Tamil"
+                val detectedCat = pl.category?.takeIf { it.isNotBlank() }
+                    ?: viewModel.repository.spotifyService.inferCategoryFromPlaylistName(pl.name)
+                SpotifyDirectoryItem(
+                    id = pl.id,
+                    name = pl.name,
+                    description = pl.description,
+                    category = detectedCat,
+                    accentColor = pl.accentColor,
+                    coverUrl = pl.coverUrl ?: TamilCatalogData.COVER_TRENDING,
+                    spotifyPlaylistId = pl.spotifyPlaylistId.orEmpty(),
+                    searchQuery = pl.name,
+                    estimatedTracks = pl.songs.size,
+                    official = false,
+                    language = detectedLang
+                )
+            }
+        importedItems + baseDirectory
+    }
 
     val languageCounts = remember(allDirectory) {
         allDirectory.groupingBy { it.language }.eachCount()
@@ -171,15 +211,18 @@ fun ExploreSpotifyScreen(
 
         // Language Filter Bar
         item {
+            val langChips = buildList {
+                add("All" to "All (${allDirectory.size})")
+                add("Tamil" to "Tamil (${languageCounts["Tamil"] ?: 0})")
+                add("Malayalam" to "Malayalam (${languageCounts["Malayalam"] ?: 0})")
+                add("Telugu" to "Telugu (${languageCounts["Telugu"] ?: 0})")
+                add("Kannada" to "Kannada (${languageCounts["Kannada"] ?: 0})")
+                add("English" to "English (${languageCounts["English"] ?: 0})")
+                val hindiCount = languageCounts["Hindi"] ?: 0
+                if (hindiCount > 0) add("Hindi" to "Hindi ($hindiCount)")
+            }
             FilterChipBar(
-                items = listOf(
-                    "All" to "All (${allDirectory.size})",
-                    "Tamil" to "Tamil (${languageCounts["Tamil"] ?: 0})",
-                    "Malayalam" to "Malayalam (${languageCounts["Malayalam"] ?: 0})",
-                    "Telugu" to "Telugu (${languageCounts["Telugu"] ?: 0})",
-                    "Kannada" to "Kannada (${languageCounts["Kannada"] ?: 0})",
-                    "English" to "English (${languageCounts["English"] ?: 0})"
-                ),
+                items = langChips,
                 selectedId = selectedLanguage,
                 onSelect = { selectedLanguage = it },
                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
@@ -239,7 +282,14 @@ fun ExploreSpotifyScreen(
                         ExplorePlaylistCard(
                             item = item,
                             showLanguageBadge = selectedLanguage == "All",
-                            onClick = { onOpenDirectoryPlaylist(item.id) },
+                            onClick = {
+                                val importedPl = importedById[item.id]
+                                if (importedPl != null) {
+                                    onOpenPlaylist(importedPl)
+                                } else {
+                                    onOpenDirectoryPlaylist(item.id)
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }

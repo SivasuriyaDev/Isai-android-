@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +82,8 @@ fun LibraryScreen(
     onOpenLikedPlaylist: () -> Unit,
     onPickLocalAudioFiles: () -> Unit,
     onOpenArtist: (String) -> Unit,
-    onExportM3U: (Playlist) -> Unit
+    onExportM3U: (Playlist) -> Unit,
+    onSaveAllOfflineLocal: () -> Unit
 ) {
     val customPlaylists by viewModel.customPlaylists.collectAsState()
     val autoPlaylists by viewModel.autoPlaylists.collectAsState()
@@ -89,6 +92,8 @@ fun LibraryScreen(
     val offlineMap by viewModel.offlineTracksMap.collectAsState()
     val activeDownloads by viewModel.activeSongDownloads.collectAsState()
     val playback by viewModel.playbackState.collectAsState()
+    val isExportingAll by viewModel.isExportingAllOffline.collectAsState()
+    val exportStatus by viewModel.offlineExportStatus.collectAsState()
 
     var selectedFilter by remember { mutableStateOf("all") }
     var showClearOfflineConfirm by remember { mutableStateOf(false) }
@@ -268,32 +273,85 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(Icons.Rounded.CloudDone, null, tint = EmeraldPrimary, modifier = Modifier.size(24.dp))
-                            Column {
-                                Text(
-                                    "${offlineSongs.size} Offline Tracks",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    "$totalOfflineMb used",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.CloudDone, null, tint = EmeraldPrimary, modifier = Modifier.size(24.dp))
+                                Column {
+                                    Text(
+                                        "${offlineSongs.size} Offline Tracks",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        "$totalOfflineMb used",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            if (offlineSongs.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { showClearOfflineConfirm = true },
+                                    enabled = !isExportingAll
+                                ) {
+                                    Text("Clear All", color = CrimsonError)
+                                }
                             }
                         }
                         if (offlineSongs.isNotEmpty()) {
-                            TextButton(onClick = { showClearOfflineConfirm = true }) {
-                                Text("Clear All", color = CrimsonError)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = onSaveAllOfflineLocal,
+                                enabled = !isExportingAll,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = Color.Black,
+                                    disabledContainerColor = EmeraldPrimary.copy(alpha = 0.5f),
+                                    disabledContentColor = Color.Black.copy(alpha = 0.8f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("offline_save_all_local_btn")
+                            ) {
+                                if (isExportingAll) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.Black,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = exportStatus ?: "Saving all playlists...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileDownload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Save All Playlists to Local",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -442,8 +500,15 @@ private fun LibraryPlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val typeLabel = when {
+                playlist.isAuto -> "Smart Auto-Mix"
+                playlist.isSpotifyMatched && !playlist.language.isNullOrBlank() -> "${playlist.language} · Spotify"
+                !playlist.language.isNullOrBlank() -> playlist.language
+                playlist.isSpotifyMatched -> "Spotify"
+                else -> "Playlist"
+            }
             Text(
-                text = "${playlist.songs.size} tracks · ${if (playlist.isAuto) "Smart Auto-Mix" else "Playlist"}",
+                text = "${playlist.songs.size} tracks · $typeLabel",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 maxLines = 1,

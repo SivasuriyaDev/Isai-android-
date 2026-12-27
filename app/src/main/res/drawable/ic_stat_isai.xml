@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Outer broken concentric soundwave ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M11.6,2.8 A9.2,9.2 0 1,0 18.9,6.6"
+        android:strokeWidth="1.65"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Inner concentric soundwave arc (left/bottom) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.4,5.8 A6.2,6.2 0 0,0 5.9,11.6"
+        android:strokeWidth="1.35"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Inner concentric soundwave arc (right/bottom) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M17.8,10.6 A6.2,6.2 0 0,1 11.4,18.1"
+        android:strokeWidth="1.35"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Heartbeat audio pulse flowing straight into the musical eighth-note -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.6,13.6 L7.6,13.6 L9.0,10.7 L10.6,17.2 L12.3,8.9 L13.8,13.8 Q14.9,15.3 15.1,13.2 L15.1,6.3 Q17.9,7.0 18.2,9.7"
+        android:strokeWidth="1.75"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

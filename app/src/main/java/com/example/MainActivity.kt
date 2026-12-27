@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -92,7 +96,8 @@ import kotlinx.serialization.Serializable
 
 private data class TopTabItem(
     val label: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
     val routeObj: Any,
     val testTag: String
 )
@@ -165,6 +170,14 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
         pendingExportPlaylist = null
     }
 
+    val folderExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportAllOfflinePlaylistsToFolder(uri)
+        }
+    }
+
     // Request POST_NOTIFICATIONS cleanly once when user begins first playback on API 33+
     LaunchedEffect(playback.isPlaying) {
         if (playback.isPlaying && !askedNotifOnce && Build.VERSION.SDK_INT >= 33) {
@@ -187,10 +200,10 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
 
     val topTabs = remember {
         listOf(
-            TopTabItem("Home", Icons.Rounded.Home, HomeRoute, "nav_home"),
-            TopTabItem("Search", Icons.Rounded.Search, SearchRoute, "nav_search"),
-            TopTabItem("Explore", Icons.Rounded.Explore, ExploreRoute, "nav_explore"),
-            TopTabItem("Library", Icons.Rounded.LibraryMusic, LibraryRoute, "nav_library")
+            TopTabItem("Home", Icons.Rounded.Home, Icons.Outlined.Home, HomeRoute, "nav_home"),
+            TopTabItem("Search", Icons.Rounded.Search, Icons.Outlined.Search, SearchRoute, "nav_search"),
+            TopTabItem("Explore", Icons.Rounded.Explore, Icons.Outlined.Explore, ExploreRoute, "nav_explore"),
+            TopTabItem("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, LibraryRoute, "nav_library")
         )
     }
 
@@ -261,7 +274,12 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                             restoreState = true
                                         }
                                     },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
                                     label = { Text(tab.label, maxLines = 1) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = TextPrimary,
@@ -305,7 +323,12 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                         restoreState = true
                                     }
                                 },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
                                 label = { Text(tab.label, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = TextPrimary,
@@ -355,7 +378,8 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                             ExploreSpotifyScreen(
                                 viewModel = viewModel,
                                 bottomContentPadding = bottomListPadding,
-                                onOpenDirectoryPlaylist = ::openDirectoryPlaylistScreen
+                                onOpenDirectoryPlaylist = ::openDirectoryPlaylistScreen,
+                                onOpenPlaylist = ::openPlaylistScreen
                             )
                         }
 
@@ -376,6 +400,9 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                     pendingExportPlaylist = exportTarget
                                     val safeName = exportTarget.name.replace(Regex("[^a-zA-Z0-9_-]+"), "_")
                                     m3uExportLauncher.launch("$safeName.m3u")
+                                },
+                                onSaveAllOfflineLocal = {
+                                    folderExportLauncher.launch(null)
                                 }
                             )
                         }
