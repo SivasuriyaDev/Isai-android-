@@ -42,14 +42,21 @@ class OfflineDownloadManager(
     val playlistProgress: StateFlow<PlaylistDownloadProgress?> = _playlistProgress.asStateFlow()
 
     fun buildTrackKey(song: Song): String {
-        val titleKey = TamilMatching.cleanSpotifyTrackTitle(song.title)
+        val titleKey = TamilMatching.cleanBaseTrackTitle(song.title)
+            .let { TamilMatching.transliterateTamilToLatin(it) }
             .lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]+"), "_")
             .trim('_')
-        val artistKey = (song.artist.split(",").firstOrNull() ?: song.composer)
+        val artistKey = TamilMatching.transliterateTamilToLatin(
+            song.artist.split(Regex(",|&|\\|", RegexOption.IGNORE_CASE)).firstOrNull() ?: song.composer
+        )
             .lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]+"), "_")
             .trim('_')
+        if (titleKey.isBlank()) {
+            return (song.spotifyTrackId ?: song.id).lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9_-]+"), "_").take(96)
+        }
         return "${titleKey}__${artistKey}".take(96).ifBlank { song.id }
     }
 

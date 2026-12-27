@@ -80,6 +80,7 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlinx.serialization.Serializable
 
 @Serializable object HomeRoute
@@ -232,14 +233,15 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 playback = playback,
                                 dspActive = !dspState.masterBypass,
                                 onExpand = { viewModel.setShowFullPlayer(true) },
+                                onPrevious = { viewModel.playback.skipPrevious() },
                                 onTogglePlay = { viewModel.playback.togglePlayPause() },
                                 onNext = { viewModel.playback.skipNext() },
                                 onOpenDsp = { viewModel.setShowDspStudio(true) },
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
                         NavigationBar(
-                            containerColor = ObsidianSurface,
+                            containerColor = Color(0xFF0B0B0B),
                             tonalElevation = 0.dp
                         ) {
                             topTabs.forEach { tab ->
@@ -260,13 +262,13 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                         }
                                     },
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = EmeraldPrimary,
+                                        selectedIconColor = TextPrimary,
                                         selectedTextColor = TextPrimary,
-                                        unselectedIconColor = TextMuted,
-                                        unselectedTextColor = TextMuted,
-                                        indicatorColor = EmeraldPrimary.copy(alpha = 0.16f)
+                                        unselectedIconColor = TextSecondary,
+                                        unselectedTextColor = TextSecondary,
+                                        indicatorColor = Color.Transparent
                                     ),
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
@@ -283,7 +285,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = ObsidianSurface,
+                        containerColor = Color(0xFF0B0B0B),
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         topTabs.forEach { tab ->
@@ -304,13 +306,13 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                     }
                                 },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
+                                label = { Text(tab.label, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = EmeraldPrimary,
+                                    selectedIconColor = TextPrimary,
                                     selectedTextColor = TextPrimary,
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted,
-                                    indicatorColor = EmeraldPrimary.copy(alpha = 0.16f)
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary,
+                                    indicatorColor = Color.Transparent
                                 ),
                                 modifier = Modifier.testTag(tab.testTag)
                             )
@@ -387,7 +389,12 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                     viewModel = viewModel,
                                     bottomContentPadding = bottomListPadding,
                                     onBack = { navController.popBackStack() },
-                                    onOpenArtist = ::openArtistScreen
+                                    onOpenArtist = ::openArtistScreen,
+                                    onExportM3U = { exportTarget ->
+                                        pendingExportPlaylist = exportTarget
+                                        val safeName = exportTarget.name.replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+                                        m3uExportLauncher.launch("$safeName.m3u")
+                                    }
                                 )
                             } else {
                                 LaunchedEffect(Unit) { navController.popBackStack() }
@@ -411,6 +418,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                             playback = playback,
                             dspActive = !dspState.masterBypass,
                             onExpand = { viewModel.setShowFullPlayer(true) },
+                            onPrevious = { viewModel.playback.skipPrevious() },
                             onTogglePlay = { viewModel.playback.togglePlayPause() },
                             onNext = { viewModel.playback.skipNext() },
                             onOpenDsp = { viewModel.setShowDspStudio(true) },

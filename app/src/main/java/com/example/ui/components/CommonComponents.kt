@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,6 +52,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.audio.PlaybackUiState
@@ -278,12 +282,7 @@ fun FilterChipBar(
                     selectedContainerColor = EmeraldPrimary,
                     selectedLabelColor = Color.Black
                 ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selected,
-                    borderColor = ObsidianBorder,
-                    selectedBorderColor = EmeraldPrimary
-                ),
+                border = null,
                 modifier = Modifier.testTag("chip_${id}")
             )
         }
@@ -299,6 +298,8 @@ fun TrackRow(
     isOffline: Boolean,
     isDownloading: Boolean,
     indexNumber: Int? = null,
+    showInlineLike: Boolean = true,
+    showDuration: Boolean = false,
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
     onDownloadClick: () -> Unit,
@@ -313,16 +314,16 @@ fun TrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) EmeraldPrimary.copy(alpha = 0.11f) else Color.Transparent)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isCurrent) Color.White.copy(alpha = 0.05f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
             .testTag("track_row_${song.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (indexNumber != null) {
             Box(
-                modifier = Modifier.width(26.dp),
+                modifier = Modifier.width(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (isCurrent && isPlaying) {
@@ -335,14 +336,14 @@ fun TrackRow(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
         }
 
         CoverArt(
             url = song.imageUrl,
             title = song.title,
-            modifier = Modifier.size(50.dp),
-            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.size(48.dp),
+            shape = RoundedCornerShape(4.dp),
             isPlayingOverlay = isCurrent && isPlaying && indexNumber == null
         )
 
@@ -351,7 +352,10 @@ fun TrackRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp
+                ),
                 color = if (isCurrent) EmeraldBright else TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -359,7 +363,7 @@ fun TrackRow(
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isOffline) {
                     Icon(
@@ -369,9 +373,14 @@ fun TrackRow(
                         modifier = Modifier.size(13.dp)
                     )
                 }
+                val subtitleText = if (showDuration) {
+                    "${song.artist} · ${TamilMatching.formatDuration(song.durationSec)}"
+                } else {
+                    song.artist
+                }
                 Text(
-                    text = "${song.artist} · ${TamilMatching.formatDuration(song.durationSec)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -380,20 +389,20 @@ fun TrackRow(
             }
         }
 
-        // Favorite icon button (48.dp touch target guaranteed by IconButton)
-        IconButton(
-            onClick = onToggleLike,
-            modifier = Modifier.testTag("like_track_${song.id}")
-        ) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (isLiked) "Remove from liked songs" else "Like song",
-                tint = if (isLiked) EmeraldPrimary else TextMuted,
-                modifier = Modifier.size(20.dp)
-            )
+        if (showInlineLike) {
+            IconButton(
+                onClick = onToggleLike,
+                modifier = Modifier.testTag("like_track_${song.id}")
+            ) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isLiked) "Remove from liked songs" else "Like song",
+                    tint = if (isLiked) EmeraldPrimary else TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
-        // Download / offline state icon
         if (isDownloading) {
             Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
@@ -420,6 +429,25 @@ fun TrackRow(
                     onDismissRequest = { menuExpanded = false },
                     modifier = Modifier.background(ObsidianCard)
                 ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                                color = TextPrimary
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                null,
+                                tint = if (isLiked) EmeraldPrimary else TextSecondary
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onToggleLike()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Add to Playlist", color = TextPrimary) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = EmeraldPrimary) },
@@ -451,7 +479,7 @@ fun TrackRow(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("View Composer (${song.composer})", color = TextPrimary) },
+                        text = { Text("View Artist (${song.composer})", color = TextPrimary) },
                         leadingIcon = { Icon(Icons.Rounded.Person, null, tint = TextSecondary) },
                         onClick = {
                             menuExpanded = false
@@ -477,6 +505,7 @@ fun MiniPlayerBar(
     playback: PlaybackUiState,
     dspActive: Boolean,
     onExpand: () -> Unit,
+    onPrevious: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onOpenDsp: () -> Unit,
@@ -490,130 +519,124 @@ fun MiniPlayerBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = 8.dp)
             .clickable(onClick = onExpand)
             .testTag("mini_player_bar"),
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianCard,
-        tonalElevation = 8.dp,
-        shadowElevation = 12.dp
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFF282018),
+        tonalElevation = 0.dp,
+        shadowElevation = 10.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, ObsidianBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color(0xFF14271C), ObsidianCard, ObsidianSurface)
-                    )
-                )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CoverArt(
-                    url = song.imageUrl,
-                    title = song.title,
-                    modifier = Modifier.size(44.dp),
-                    shape = RoundedCornerShape(9.dp)
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = when {
-                            playback.isResolvingStream -> "Loading..."
-                            playback.playbackError != null -> playback.playbackError
-                            else -> song.artist
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (playback.playbackError != null) Color(0xFFFCA5A5) else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Quick C++ DSP Studio pill button
-                Surface(
-                    onClick = onOpenDsp,
-                    shape = CircleShape,
-                    color = if (dspActive) EmeraldPrimary.copy(alpha = 0.16f) else ObsidianElevated,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val showDspShortcut = maxWidth >= 380.dp
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .padding(end = 2.dp)
-                        .testTag("mini_player_dsp_button")
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Equalizer,
-                            contentDescription = "C++ DSP Studio",
-                            tint = if (dspActive) EmeraldBright else TextSecondary,
-                            modifier = Modifier.size(15.dp)
+                    CoverArt(
+                        url = song.imageUrl,
+                        title = song.title,
+                        modifier = Modifier.size(40.dp),
+                        shape = RoundedCornerShape(5.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "C++",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (dspActive) EmeraldBright else TextSecondary
+                            text = when {
+                                playback.isResolvingStream -> "Loading..."
+                                playback.playbackError != null -> playback.playbackError
+                                else -> song.artist
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = if (playback.playbackError != null) Color(0xFFFCA5A5) else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
 
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier.testTag("mini_player_play_pause")
-                ) {
-                    if (playback.isBuffering || playback.isResolvingStream) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = EmeraldBright
-                        )
-                    } else {
+                    if (showDspShortcut) {
+                        IconButton(
+                            onClick = onOpenDsp,
+                            modifier = Modifier.testTag("mini_player_dsp_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Equalizer,
+                                contentDescription = "C++ Audio Studio",
+                                tint = if (dspActive) EmeraldBright else TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier.testTag("mini_player_previous")
+                    ) {
                         Icon(
-                            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous track",
                             tint = TextPrimary,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier.testTag("mini_player_play_pause")
+                    ) {
+                        if (playback.isBuffering || playback.isResolvingStream) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(19.dp),
+                                strokeWidth = 2.dp,
+                                color = TextPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onNext,
+                        modifier = Modifier.testTag("mini_player_next")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next track",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
 
-                IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.testTag("mini_player_next")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next track",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = TextPrimary,
+                    trackColor = Color.White.copy(alpha = 0.22f)
+                )
             }
-
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = EmeraldPrimary,
-                trackColor = Color.White.copy(alpha = 0.08f)
-            )
         }
     }
 }

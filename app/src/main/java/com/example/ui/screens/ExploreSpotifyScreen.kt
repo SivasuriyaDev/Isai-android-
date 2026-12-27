@@ -152,12 +152,12 @@ fun ExploreSpotifyScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = ObsidianCard,
                         unfocusedContainerColor = ObsidianCard,
                         focusedBorderColor = EmeraldPrimary,
-                        unfocusedBorderColor = ObsidianBorder,
+                        unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary,
                         cursorColor = EmeraldPrimary
@@ -258,11 +258,10 @@ private fun ExplorePlaylistCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianCard,
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF181818),
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, ObsidianBorder.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("explore_item_${item.id}")
     ) {
@@ -276,7 +275,7 @@ private fun ExplorePlaylistCard(
                     url = item.coverUrl,
                     title = item.name,
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     accentColor = item.accentColor
                 )
                 if (showLanguageBadge) {

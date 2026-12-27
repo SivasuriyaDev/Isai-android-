@@ -41,8 +41,27 @@ interface IsaiDao {
     @Query("SELECT * FROM cached_streams WHERE matchKey = :key LIMIT 1")
     suspend fun getCachedStream(key: String): CachedStreamEntity?
 
+    @Query("SELECT * FROM cached_streams")
+    suspend fun getAllCachedStreams(): List<CachedStreamEntity>
+
+    @Query("SELECT * FROM cached_streams WHERE artworkUrl IS NOT NULL AND artworkUrl != ''")
+    suspend fun getAllCachedStreamsWithArtwork(): List<CachedStreamEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCachedStream(entity: CachedStreamEntity)
+
+    @Query("DELETE FROM cached_streams WHERE matchKey = :key")
+    suspend fun deleteCachedStream(key: String)
+
+    // Cached Directory / Spotify Playlists
+    @Query("SELECT * FROM cached_playlists WHERE id = :id LIMIT 1")
+    suspend fun getCachedPlaylist(id: String): CachedPlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedPlaylist(entity: CachedPlaylistEntity)
+
+    @Query("DELETE FROM cached_playlists WHERE id = :id")
+    suspend fun deleteCachedPlaylist(id: String)
 
     // Offline Tracks
     @Query("SELECT * FROM offline_tracks ORDER BY downloadedAt DESC")
@@ -73,9 +92,10 @@ interface IsaiDao {
         LikedSongEntity::class,
         RecentSongEntity::class,
         CachedStreamEntity::class,
+        CachedPlaylistEntity::class,
         OfflineTrackEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class IsaiDatabase : RoomDatabase() {

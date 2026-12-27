@@ -198,12 +198,11 @@ fun LibraryScreen(
             item {
                 Surface(
                     onClick = onOpenLikedPlaylist,
-                    shape = RoundedCornerShape(14.dp),
-                    color = ObsidianCard,
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianElevated,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
                         .testTag("lib_liked_songs_card")
                 ) {
                     Row(
@@ -213,7 +212,7 @@ fun LibraryScreen(
                         Box(
                             modifier = Modifier
                                 .size(54.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     Brush.linearGradient(listOf(Color(0xFF4F46E5), EmeraldPrimary))
                                 ),
@@ -263,12 +262,11 @@ fun LibraryScreen(
         if (selectedFilter == "offline") {
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = ObsidianElevated,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -432,7 +430,7 @@ private fun LibraryPlaylistRow(
             url = playlist.coverUrl,
             title = playlist.name,
             modifier = Modifier.size(56.dp),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(6.dp),
             accentColor = playlist.accentColor
         )
         Spacer(modifier = Modifier.width(12.dp))
@@ -479,7 +477,7 @@ private fun OfflinePlaylistRow(
             url = playlist.coverUrl,
             title = playlist.name,
             modifier = Modifier.size(56.dp),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(6.dp),
             accentColor = playlist.accentColor
         )
         Spacer(modifier = Modifier.width(12.dp))

@@ -121,10 +121,26 @@ object TamilMatching {
 
     fun cleanBaseTrackTitle(title: String): String {
         return cleanSpotifyTrackTitle(title)
-            .replace(Regex("""\s*\(\s*(?:tamil|telugu|hindi|malayalam|kannada|english|original motion picture soundtrack|soundtrack|single|film version|male|female|duet|title track|the [^)]*song)\s*\)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*-\s*(?:male|female|duet|title track|the couple song|original|radio edit|album version)$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\(\s*(?:tamil|telugu|hindi|malayalam|kannada|english|original motion picture soundtrack|soundtrack|single|film version|male|female|duet|title track|the [^)]*song|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|radio edit|album version|single version|extended mix|bonus track|mono|stereo)\s*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*-\s*(?:male|female|duet|title track|the couple song|original|radio edit|album version|single version|extended mix|bonus track|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|mono|stereo)$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+-\s+[^\x00-\x7F]+$"""), "")
             .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private val EXTRACT_FROM_PARENS_REGEX = Regex("""\(\s*from\s+["'“”]?([^)"'“”]+)["'“”]?\s*\)""", RegexOption.IGNORE_CASE)
+    private val EXTRACT_FROM_BRACKETS_REGEX = Regex("""\[\s*from\s+["'“”]?([^\]"'“”]+)["'“”]?\s*\]""", RegexOption.IGNORE_CASE)
+    private val EXTRACT_FROM_DASH_REGEX = Regex("""-\s*from\s+["'“”]?([^"'“”]+)["'“”]?\s*$""", RegexOption.IGNORE_CASE)
+
+    fun extractFromAlbum(title: String): String {
+        val decoded = decodeHtmlEntities(title).replace('\u00A0', ' ')
+        val raw = EXTRACT_FROM_PARENS_REGEX.find(decoded)?.groupValues?.getOrNull(1)
+            ?: EXTRACT_FROM_BRACKETS_REGEX.find(decoded)?.groupValues?.getOrNull(1)
+            ?: EXTRACT_FROM_DASH_REGEX.find(decoded)?.groupValues?.getOrNull(1)
+            ?: ""
+        return raw.trim()
+            .removePrefix("\"").removeSuffix("\"")
+            .removePrefix("'").removeSuffix("'")
             .trim()
     }
 
@@ -138,9 +154,26 @@ object TamilMatching {
             lower.endsWith("_p.mp4")
     }
 
+    private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val EXPLICIT_LANG_TAG_REGEX = Regex(
+        """(?:\(|\[|-\s*)\s*(tamil|malayalam|telugu|kannada|hindi|english|punjabi|bengali|marathi)(?:\s+(?:version|dub|song|ost|mix))?\s*(?:\)|\]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractExplicitLanguageTag(title: String?): String? {
+        if (title.isNullOrBlank()) return null
+        return EXPLICIT_LANG_TAG_REGEX.find(decodeHtmlEntities(title))
+            ?.groupValues?.getOrNull(1)
+            ?.trim()
+            ?.lowercase(Locale.US)
+    }
+
     fun normalizeTransliteratedText(input: String): String {
-        val latin = transliterateTamilToLatin(input)
+        val asciiReady = Normalizer.normalize(transliterateTamilToLatin(input), Normalizer.Form.NFD)
+            .replace(COMBINING_MARKS_REGEX, "")
+        val latin = asciiReady
             .lowercase(Locale.US)
+            .replace("&", " and ")
             .replace(FROM_PARENS_REGEX, " ")
             .replace(FROM_BRACKETS_REGEX, " ")
             .replace(FROM_DASH_REGEX, " ")
@@ -168,6 +201,7 @@ object TamilMatching {
             .replace("ph", "p")
             .replace("sh", "s")
             .replace("ch", "c")
+            .replace("ck", "k")
             .replace("w", "v")
             .replace(Regex("([a-z])\\1+"), "$1")
     }
@@ -216,26 +250,41 @@ object TamilMatching {
         val indexByKey = HashMap<String, Int>()
         val unique = ArrayList<Song>(songs.size)
         for (song in songs) {
-            val baseTitle = cleanSpotifyTrackTitle(song.title)
+            val baseNorm = normalizeTransliteratedText(cleanBaseTrackTitle(song.title))
+                .replace(" ", "")
+            val fallbackRaw = cleanSpotifyTrackTitle(song.title)
                 .lowercase(Locale.US)
                 .replace(Regex("[^a-z0-9]"), "")
-            val primaryArtist = (song.artist.split(",").firstOrNull() ?: song.composer)
-                .lowercase(Locale.US)
-                .replace(Regex("[^a-z0-9]"), "")
-            val key = "$baseTitle::$primaryArtist"
+            val titleKey = baseNorm.ifBlank { fallbackRaw }.ifBlank { song.id.lowercase(Locale.US) }
+            val primaryArtist = normalizeTransliteratedText(
+                song.artist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\|", RegexOption.IGNORE_CASE))
+                    .firstOrNull().orEmpty().ifBlank { song.composer }
+            ).replace(" ", "")
+            val key = "$titleKey::$primaryArtist"
             val existingIdx = indexByKey[key]
             if (existingIdx == null) {
                 indexByKey[key] = unique.size
                 unique.add(song)
             } else {
                 val existing = unique[existingIdx]
-                val betterStream = song.streamUrl.isNotBlank() && existing.streamUrl.isBlank()
+                val songHasValidStream = song.streamUrl.isNotBlank() && !song.isPreview && !isPreviewAudioUrl(song.streamUrl)
+                val existingHasValidStream = existing.streamUrl.isNotBlank() && !existing.isPreview && !isPreviewAudioUrl(existing.streamUrl)
+                val betterStream = songHasValidStream && !existingHasValidStream
                 val betterTitle = existing.title.contains("(from ", ignoreCase = true) &&
                     !song.title.contains("(from ", ignoreCase = true)
+                val bestArt = preferTrackArtwork(existing.imageUrl, song.imageUrl)
                 if (betterStream || betterTitle) {
                     unique[existingIdx] = song.copy(
-                        imageUrl = preferTrackArtwork(existing.imageUrl, song.imageUrl),
-                        streamUrl = song.streamUrl.ifBlank { existing.streamUrl }
+                        imageUrl = bestArt,
+                        streamUrl = if (songHasValidStream) song.streamUrl else existing.streamUrl,
+                        bitrateLabel = if (songHasValidStream) (song.bitrateLabel ?: existing.bitrateLabel) else existing.bitrateLabel,
+                        sourceType = if (songHasValidStream) song.sourceType else existing.sourceType,
+                        sourceLabel = if (songHasValidStream) song.sourceLabel else existing.sourceLabel
+                    )
+                } else if (bestArt != existing.imageUrl || (existing.durationSec <= 0 && song.durationSec > 0)) {
+                    unique[existingIdx] = existing.copy(
+                        imageUrl = bestArt,
+                        durationSec = if (existing.durationSec > 0) existing.durationSec else song.durationSec
                     )
                 }
             }
@@ -257,11 +306,19 @@ object TamilMatching {
         return false
     }
 
-    fun preferTrackArtwork(existingUrl: String?, candidateUrl: String?): String {
+    fun preferTrackArtwork(
+        existingUrl: String?,
+        candidateUrl: String?,
+        fallbackCoverUrl: String? = null
+    ): String {
         val existing = existingUrl?.trim().orEmpty()
         val candidate = candidateUrl?.trim().orEmpty()
-        if (candidate.isNotBlank() && !isGenericArtwork(candidate)) {
-            if (existing.isBlank() || isGenericArtwork(existing)) {
+        val fallback = fallbackCoverUrl?.trim().orEmpty()
+        val existingIsFallback = existing.isBlank() ||
+            isGenericArtwork(existing) ||
+            (fallback.isNotBlank() && existing == fallback)
+        if (candidate.isNotBlank() && !isGenericArtwork(candidate) && (fallback.isBlank() || candidate != fallback)) {
+            if (existingIsFallback) {
                 return candidate
             }
         }

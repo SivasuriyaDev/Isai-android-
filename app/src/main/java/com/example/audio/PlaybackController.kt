@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.MusicRepository
+import com.example.data.TamilMatching
 import com.example.data.local.DspPreferencesStore
 import com.example.model.PlayingPlaylistContext
 import com.example.model.RepeatMode
@@ -325,8 +326,13 @@ class PlaybackController(
     ) {
         resolveJob?.cancel()
         resolveJob = scope.launch {
-            _state.update { it.copy(isResolvingStream = true, playbackError = null) }
-            val resolved = repository.resolvePlayableSong(song, forceRefresh = forceRefresh)
+            val instant = if (!forceRefresh) repository.getInstantCachedSong(song) else null
+            val resolved = if (instant != null && instant.streamUrl.isNotBlank() && !TamilMatching.isPreviewAudioUrl(instant.streamUrl)) {
+                instant
+            } else {
+                _state.update { it.copy(isResolvingStream = true, playbackError = null) }
+                repository.resolvePlayableSong(song, forceRefresh = forceRefresh)
+            }
             if (resolved.streamUrl.isBlank()) {
                 _state.update {
                     it.copy(

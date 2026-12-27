@@ -29,10 +29,46 @@ class SpotifyPlaylistService {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
         Regex("""^spotify:playlist:([a-zA-Z0-9]+)$""").find(trimmed)?.let { return it.groupValues[1] }
-        Regex("""open\.spotify\.com/(?:embed/)?playlist/([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE)
+        Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?(?:embed/)?playlist/([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE)
             .find(trimmed)?.let { return it.groupValues[1] }
         if (Regex("""^[a-zA-Z0-9]{20,24}$""").matches(trimmed)) return trimmed
         return null
+    }
+
+    suspend fun resolvePlaylistIdFromInput(input: String): String? {
+        parseSpotifyPlaylistId(input)?.let { return it }
+        val trimmed = input.trim()
+        if (!trimmed.contains("spotify.link", ignoreCase = true) && !trimmed.contains("spoti.fi", ignoreCase = true)) {
+            return null
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", USER_AGENT)
+                }
+                conn.responseCode
+                val finalUrl = conn.url?.toString().orEmpty()
+                conn.disconnect()
+                parseSpotifyPlaylistId(finalUrl)
+            }.getOrNull()
+        }
+    }
+
+    fun inferLanguageFromPlaylistName(name: String): String {
+        val lower = name.lowercase(Locale.US)
+        return when {
+            lower.contains("malayalam") || lower.contains("mollywood") || lower.contains("kerala") -> "malayalam"
+            lower.contains("telugu") || lower.contains("tollywood") -> "telugu"
+            lower.contains("kannada") || lower.contains("sandalwood") -> "kannada"
+            lower.contains("tamil") || lower.contains("kollywood") || lower.contains("anirudh") ||
+                lower.contains("yuvan") || lower.contains("ilaiyaraaja") -> "tamil"
+            lower.contains("hindi") || lower.contains("bollywood") || lower.contains("arijit") -> "hindi"
+            lower.contains("english") || lower.contains("today's top") || lower.contains("viral hits") -> "english"
+            else -> "all"
+        }
     }
 
     fun extractSpotifyTrackId(uriOrUrl: String?): String? {
@@ -61,7 +97,7 @@ class SpotifyPlaylistService {
         fallbackAlbumName: String? = null,
         fallbackCoverUrl: String? = null,
         fallbackComposer: String? = null,
-        language: String = "tamil"
+        language: String? = null
     ): ExtractedSpotifyPlaylist? = withContext(Dispatchers.IO) {
         try {
             val endpoint = "https://open.spotify.com/embed/playlist/$spotifyPlaylistId"
@@ -95,7 +131,8 @@ class SpotifyPlaylistService {
                 ?.optString("url")
                 ?.ifBlank { null } ?: fallbackCoverUrl
 
-            val normalizedLang = language.trim().lowercase(Locale.US).ifBlank { "tamil" }
+            val normalizedLang = language?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+                ?: inferLanguageFromPlaylistName(name)
             val inferredYear = inferYearFromPlaylistName(name)
             val tracks = ArrayList<Song>(trackArray.length())
 

@@ -51,7 +51,7 @@ class GaanaService {
         private const val GAANA_BLOCK_SIZE = 16
         private const val GAANA_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-        private val SUPPORTED_LANGUAGES = setOf("tamil", "malayalam", "telugu", "kannada", "english")
+        private val SUPPORTED_LANGUAGES = setOf("tamil", "malayalam", "telugu", "kannada", "english", "hindi")
         private val SCRIPT_TAG_REGEX = Regex("""<script[^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
         private const val POSITIVE_TTL_MS = 45 * 60_000L
         private const val NEGATIVE_TTL_MS = 3 * 60_000L
@@ -173,7 +173,9 @@ class GaanaService {
         cand: GaanaSearchCandidate,
         targetTitle: String,
         targetArtist: String = "",
-        targetLanguage: String? = null
+        targetLanguage: String? = null,
+        targetDurationSec: Int? = null,
+        allowCrossLanguageExact: Boolean = false
     ): Int {
         val cleanedTarget = cleanTitle(targetTitle).ifBlank { targetTitle.trim() }
         val baseTarget = cleanBaseTitle(targetTitle).ifBlank { cleanedTarget }
@@ -189,22 +191,30 @@ class GaanaService {
         if (normTargetTitle.isBlank() || normCandTitle.isBlank()) return -1
 
         val langLower = cand.language.trim().lowercase(Locale.US)
-        val reqLang = targetLanguage?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it != "all" }
+        val reqLang = targetLanguage?.trim()?.lowercase(Locale.US)?.takeIf {
+            it.isNotBlank() && it != "all" && it != "any"
+        }
+        val candExplicitLangTag = TamilMatching.extractExplicitLanguageTag(cand.title)
         if (reqLang != null) {
-            if (reqLang == "english") {
-                if (langLower.isNotBlank() && langLower != "english") return -1
-            } else if (reqLang in SUPPORTED_LANGUAGES) {
-                if (langLower.isNotBlank() && langLower != reqLang) return -1
-            } else {
-                if (langLower.isNotBlank() && langLower !in SUPPORTED_LANGUAGES) return -1
+            if (candExplicitLangTag != null && candExplicitLangTag != reqLang) return -1
+            if (!allowCrossLanguageExact) {
+                if (reqLang == "english") {
+                    if (langLower.isNotBlank() && langLower != "english") return -1
+                } else if (reqLang in SUPPORTED_LANGUAGES) {
+                    if (langLower.isNotBlank() && langLower != reqLang) return -1
+                } else {
+                    if (langLower == "instrumental") return -1
+                }
+            } else if (langLower == "instrumental") {
+                return -1
             }
         } else {
-            if (langLower.isNotBlank() && langLower !in SUPPORTED_LANGUAGES) return -1
+            if (langLower == "instrumental") return -1
         }
 
         val targetLower = targetTitle.lowercase(Locale.US)
         val candLower = "${cand.title} ${cand.artists}".lowercase(Locale.US)
-        val isVariantTarget = Regex("""\b(lofi|lo-fi|cover|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|whistle|acoustic)\b""").containsMatchIn(targetLower)
+        val isVariantTarget = Regex("""\b(lofi|lo-fi|cover|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|whistle|acoustic|live)\b""").containsMatchIn(targetLower)
         val isVariantCand = Regex("""\b(lofi|lo-fi|cover|tribute|karaoke|instrumental|unplugged|mashup|remix|rendition|slowed|reverb|whistle|in the style of|originally performed|sped\s*up|nightcore|8d|afropop|piano\s*film)\b""").containsMatchIn(candLower)
         if (!isVariantTarget && isVariantCand) return -1
 
@@ -237,7 +247,7 @@ class GaanaService {
         if (titleScore < 0) return -1
 
         var artistScore = 0
-        val targetArtists = targetArtist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\|", RegexOption.IGNORE_CASE))
+        val targetArtists = targetArtist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b|\\|", RegexOption.IGNORE_CASE))
             .map { TamilMatching.normalizeTransliteratedText(compactInitials(it.trim())) }
             .filter { it.length >= 3 }
         val normCandArtist = TamilMatching.normalizeTransliteratedText(compactInitials(cand.artists))
@@ -250,19 +260,29 @@ class GaanaService {
             }
             if (hasArtistMatch) {
                 artistScore = 30
-            } else if (titleScore >= 68 && (normBaseTarget.contains(" ") || normBaseTarget.length >= 9)) {
+            } else if (!allowCrossLanguageExact && titleScore >= 68 && (normBaseTarget.contains(" ") || normBaseTarget.length >= 9)) {
                 artistScore = 0
             } else {
                 return -1
             }
+        } else if (allowCrossLanguageExact) {
+            return -1
         }
 
+        if (allowCrossLanguageExact && (titleScore < 66 || artistScore < 30)) return -1
+
+        val durationAdj = if (targetDurationSec != null && targetDurationSec > 45) {
+            // Note: duration is verified again once Gaana track detail is fetched
+            0
+        } else 0
+
         val langBonus = when {
-            reqLang != null && langLower == reqLang -> 15
+            reqLang != null && langLower == reqLang -> 20
+            allowCrossLanguageExact -> 0
             langLower == "tamil" -> 10
             else -> 0
         }
-        return titleScore + artistScore + langBonus
+        return titleScore + artistScore + durationAdj + langBonus
     }
 
     private fun parseRawTrackObject(raw: JSONObject, fallbackSeokey: String): GaanaTrackDetail? {
@@ -585,7 +605,7 @@ class GaanaService {
                     val ok = conn.responseCode in 200..299
                     val manifest = if (ok) conn.inputStream.bufferedReader().use { it.readText() } else ""
                     conn.disconnect()
-                    if (!ok || !manifest.contains("#EXTM3U")) continue
+                    if (!ok || !manifest.contains("#EXTM3U", ignoreCase = true)) continue
                     // Skip DRM-encrypted HLS streams
                     if (Regex("""#EXT-X-KEY:""", RegexOption.IGNORE_CASE).containsMatchIn(manifest)) continue
                     return@withContext Triple(resolvedDetail, url, label)
@@ -596,20 +616,44 @@ class GaanaService {
             null
         }
 
+    suspend fun resolveBySeokey(seokey: String): ResolvedAudioResult {
+        val cleanKey = seokey.removePrefix("gn_").trim()
+        if (cleanKey.isEmpty()) return ResolvedAudioResult(false)
+        val verified = fetchDetailAndVerifyHls(cleanKey) ?: return ResolvedAudioResult(false)
+        val (detail, masterUrl, audioFormat) = verified
+        if (detail.durationSec != null && detail.durationSec < 45) return ResolvedAudioResult(false)
+        return ResolvedAudioResult(
+            found = true,
+            streamUrl = masterUrl,
+            durationSec = detail.durationSec,
+            audioFormat = audioFormat,
+            artwork = detail.artwork.ifBlank { null },
+            isPreview = false,
+            sourceId = detail.seokey,
+            matchedAlbum = detail.album.ifBlank { null }
+        )
+    }
+
     suspend fun resolveSongAudio(
         title: String,
         artist: String = "",
         album: String = "",
         targetLanguage: String? = null,
+        targetDurationSec: Int? = null,
         forceRefresh: Boolean = false
     ): ResolvedAudioResult {
         val cleanedTitle = cleanTitle(title).ifBlank { title.trim() }
         val baseTitle = cleanBaseTitle(title).ifBlank { cleanedTitle }
-        val primaryArtist = extractPrimaryArtist(artist)
+        val fromAlbum = TamilMatching.extractFromAlbum(title)
+        val effectiveAlbum = fromAlbum.ifBlank { if (!isGenericAlbum(album)) cleanTitle(album) else "" }
+        val splitArtists = artist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b|\\|", RegexOption.IGNORE_CASE))
+            .map { it.trim() }.filter { it.isNotBlank() }
+        val primaryArtist = splitArtists.firstOrNull().orEmpty()
+        val secondaryArtist = splitArtists.getOrNull(1).orEmpty()
         if (cleanedTitle.isBlank()) return ResolvedAudioResult(false)
 
         val langTag = targetLanguage?.trim()?.lowercase(Locale.US)?.ifBlank { "any" } ?: "any"
-        val cacheKey = "${TamilMatching.normalizeTransliteratedText(baseTitle)}::${TamilMatching.normalizeTransliteratedText(primaryArtist)}::$langTag"
+        val cacheKey = "${TamilMatching.normalizeTransliteratedText(baseTitle)}::${TamilMatching.normalizeTransliteratedText(primaryArtist)}::${slugifySegment(effectiveAlbum)}::$langTag"
         if (!forceRefresh) {
             resolutionCache[cacheKey]?.let { entry ->
                 if (entry.expiresAt > System.currentTimeMillis()) return entry.result
@@ -623,10 +667,19 @@ class GaanaService {
             }
         }
 
-        fun scoreAll(): List<Pair<GaanaSearchCandidate, Int>> {
+        fun scoreAll(allowCrossLang: Boolean): List<Pair<GaanaSearchCandidate, Int>> {
             return candidateMap.values
-                .map { it to scoreCandidate(it, title, artist.ifBlank { primaryArtist }, targetLanguage) }
-                .filter { it.second >= 70 }
+                .map {
+                    it to scoreCandidate(
+                        cand = it,
+                        targetTitle = title,
+                        targetArtist = artist.ifBlank { primaryArtist },
+                        targetLanguage = targetLanguage,
+                        targetDurationSec = targetDurationSec,
+                        allowCrossLanguageExact = allowCrossLang
+                    )
+                }
+                .filter { it.second >= 66 }
                 .sortedByDescending { it.second }
         }
 
@@ -635,49 +688,60 @@ class GaanaService {
         if (primaryArtist.isNotBlank() && !baseTitle.contains(primaryArtist, ignoreCase = true)) {
             queries.add("$baseTitle $primaryArtist")
         }
-        queries.add(baseTitle)
-        if (!isGenericAlbum(album)) {
-            val cleanAlbum = cleanTitle(album)
-            if (cleanAlbum.isNotBlank() && !baseTitle.contains(cleanAlbum, ignoreCase = true)) {
-                queries.add("$baseTitle $cleanAlbum")
-            }
+        if (effectiveAlbum.isNotBlank() && !baseTitle.contains(effectiveAlbum, ignoreCase = true)) {
+            queries.add("$baseTitle $effectiveAlbum")
         }
+        if (secondaryArtist.isNotBlank() && !baseTitle.contains(secondaryArtist, ignoreCase = true)) {
+            queries.add("$baseTitle $secondaryArtist")
+        }
+        queries.add(baseTitle)
         if (langTag != "any" && langTag != "all" && baseTitle.split(" ").size <= 3) {
             queries.add("$baseTitle $langTag")
         }
 
         var ranked: List<Pair<GaanaSearchCandidate, Int>> = emptyList()
-        for (q in queries.take(3)) {
+        for (q in queries.take(4)) {
             add(searchCatalog(q))
-            ranked = scoreAll()
+            ranked = scoreAll(allowCrossLang = false)
             if (ranked.isNotEmpty()) break
+        }
+
+        if (ranked.isEmpty() && langTag != "any" && langTag != "all") {
+            ranked = scoreAll(allowCrossLang = true)
         }
 
         for ((cand, _) in ranked.take(3)) {
             val verified = fetchDetailAndVerifyHls(cand.seokey) ?: continue
             val (detail, masterUrl, audioFormat) = verified
             if (detail.durationSec != null && detail.durationSec < 45) continue
+            if (targetDurationSec != null && targetDurationSec > 45 && detail.durationSec != null) {
+                if (kotlin.math.abs(targetDurationSec - detail.durationSec) > 75 && ranked.size > 1) continue
+            }
             val res = ResolvedAudioResult(
                 found = true,
                 streamUrl = masterUrl,
                 durationSec = detail.durationSec,
                 audioFormat = audioFormat,
                 artwork = detail.artwork.ifBlank { cand.artwork }.ifBlank { null },
-                isPreview = false
+                isPreview = false,
+                sourceId = detail.seokey,
+                matchedAlbum = detail.album.ifBlank { null }
             )
             resolutionCache[cacheKey] = CacheEntry(res, System.currentTimeMillis() + POSITIVE_TTL_MS)
             return res
         }
 
         // Step 2: Direct SSR slug probe (catches original songs like "blinding-lights-the-weeknd" or
-        // "asalayavale" when Gaana's search index ranks covers/remixes higher)
+        // "raa-mathilukal-from-hail-mary" when Gaana's search index ranks covers/remixes higher)
         val titleSlug = slugifySegment(baseTitle)
         val artistSlug = slugifySegment(primaryArtist)
-        val albumSlug = if (!isGenericAlbum(album)) slugifySegment(cleanTitle(album)) else ""
+        val secondaryArtistSlug = slugifySegment(secondaryArtist)
+        val albumSlug = if (effectiveAlbum.isNotBlank()) slugifySegment(effectiveAlbum) else ""
         val slugCandidates = LinkedHashSet<String>()
         if (titleSlug.isNotBlank()) {
             if (albumSlug.isNotBlank()) slugCandidates.add("$titleSlug-from-$albumSlug")
             if (artistSlug.isNotBlank()) slugCandidates.add("$titleSlug-$artistSlug")
+            if (secondaryArtistSlug.isNotBlank()) slugCandidates.add("$titleSlug-$secondaryArtistSlug")
             slugCandidates.add(titleSlug)
             if (albumSlug.isNotBlank()) slugCandidates.add("$titleSlug-$albumSlug")
             slugCandidates.add("$titleSlug-1")
@@ -704,7 +768,8 @@ class GaanaService {
                     ),
                     targetTitle = title,
                     targetArtist = artist.ifBlank { primaryArtist },
-                    targetLanguage = targetLanguage
+                    targetLanguage = targetLanguage,
+                    targetDurationSec = targetDurationSec
                 )
                 if (candScore < 70) continue
                 val res = ResolvedAudioResult(
@@ -713,7 +778,9 @@ class GaanaService {
                     durationSec = detail.durationSec,
                     audioFormat = audioFormat,
                     artwork = detail.artwork.ifBlank { null },
-                    isPreview = false
+                    isPreview = false,
+                    sourceId = detail.seokey,
+                    matchedAlbum = detail.album.ifBlank { null }
                 )
                 resolutionCache[cacheKey] = CacheEntry(res, System.currentTimeMillis() + POSITIVE_TTL_MS)
                 return res

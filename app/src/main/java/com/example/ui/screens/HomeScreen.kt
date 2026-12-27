@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -125,7 +126,7 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF132E1E), ObsidianBackground)
+                            listOf(Color(0xFF1A3A28), ObsidianBackground)
                         )
                     )
                     .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -152,33 +153,29 @@ fun HomeScreen(
                             error = previewPainter,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, EmeraldPrimary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
                         Text(
                             text = "Isai",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary
                         )
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // C++ DSP Studio launcher chip
-                        Surface(
-                            onClick = { viewModel.setShowDspStudio(true) },
-                            shape = CircleShape,
-                            color = if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.16f) else ObsidianCard,
+                        // C++ DSP Studio launcher chip with >= 48.dp touch target
+                        Box(
                             modifier = Modifier
-                                .border(
-                                    1.dp,
-                                    if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder,
-                                    CircleShape
-                                )
-                                .testTag("home_dsp_studio_button")
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.2f) else ObsidianCard)
+                                .clickable { viewModel.setShowDspStudio(true) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("home_dsp_studio_button"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -434,15 +431,10 @@ private fun QuickPickTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(6.dp),
         color = ObsidianCard,
         modifier = modifier
-            .height(58.dp)
-            .border(
-                1.dp,
-                if (isPlayingThis) EmeraldPrimary.copy(alpha = 0.6f) else ObsidianBorder.copy(alpha = 0.5f),
-                RoundedCornerShape(10.dp)
-            )
+            .height(56.dp)
             .testTag("quick_pick_${playlist.id}")
     ) {
         Row(
@@ -452,14 +444,14 @@ private fun QuickPickTile(
             CoverArt(
                 url = playlist.coverUrl,
                 title = playlist.name,
-                modifier = Modifier.size(58.dp),
-                shape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp),
+                modifier = Modifier.size(56.dp),
+                shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
                 accentColor = playlist.accentColor,
                 isPlayingOverlay = isPlayingThis
             )
             Text(
                 text = playlist.name,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = if (isPlayingThis) EmeraldBright else TextPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -476,8 +468,8 @@ private fun ComposerCard(
 ) {
     Column(
         modifier = Modifier
-            .width(120.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .width(118.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(4.dp)
             .testTag("composer_card_${composer.name.lowercase().replace(" ", "_")}"),
@@ -486,9 +478,7 @@ private fun ComposerCard(
         CoverArt(
             url = composer.coverUrl,
             title = composer.name,
-            modifier = Modifier
-                .size(108.dp)
-                .border(1.5.dp, Color(composer.accentColor).copy(alpha = 0.45f), CircleShape),
+            modifier = Modifier.size(106.dp),
             shape = CircleShape,
             accentColor = composer.accentColor
         )
@@ -503,7 +493,7 @@ private fun ComposerCard(
         Text(
             text = composer.subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = TextMuted,
+            color = TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -518,36 +508,20 @@ private fun SquarePlaylistCard(
 ) {
     Column(
         modifier = Modifier
-            .width(154.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .width(152.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(2.dp)
             .testTag("playlist_card_${playlist.id}")
     ) {
-        Box(modifier = Modifier.size(150.dp)) {
+        Box(modifier = Modifier.size(148.dp)) {
             CoverArt(
                 url = playlist.coverUrl,
                 title = playlist.name,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 accentColor = playlist.accentColor
             )
-            if (!playlist.badgeLabel.isNullOrBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.72f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = playlist.badgeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldBright,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
             Surface(
                 onClick = onQuickPlay,
                 shape = CircleShape,
@@ -595,7 +569,7 @@ private fun DirectorySquareCard(
     Column(
         modifier = Modifier
             .width(150.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(2.dp)
             .testTag("dir_card_${item.id}")
@@ -605,23 +579,25 @@ private fun DirectorySquareCard(
                 url = item.coverUrl,
                 title = item.name,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 accentColor = item.accentColor
             )
-            Surface(
-                shape = CircleShape,
-                color = Color(item.accentColor).copy(alpha = 0.9f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = if (showLanguageLabel) item.language else item.category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.Black,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+            if (showLanguageLabel) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = item.language,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldBright,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))

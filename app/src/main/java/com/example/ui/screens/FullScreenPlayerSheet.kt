@@ -47,6 +47,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -129,7 +130,7 @@ fun FullScreenPlayerDialog(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF1A3A27), Color(0xFF0E1412), ObsidianBackground)
+                        listOf(Color(0xFF283A2F), Color(0xFF161A17), ObsidianBackground)
                     )
                 )
                 .statusBarsPadding()
@@ -184,12 +185,11 @@ fun FullScreenPlayerDialog(
                 if (showQueue) {
                     // Up Next Queue View
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = ObsidianCard.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianElevated.copy(alpha = 0.92f),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .border(1.dp, ObsidianBorder, RoundedCornerShape(18.dp))
                     ) {
                         Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                             Text(
@@ -251,11 +251,11 @@ fun FullScreenPlayerDialog(
                             url = song.imageUrl,
                             title = song.title,
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth(0.88f)
                                 .aspectRatio(1f)
                                 .scale(artScale)
-                                .shadow(24.dp, RoundedCornerShape(22.dp)),
-                            shape = RoundedCornerShape(22.dp)
+                                .shadow(24.dp, RoundedCornerShape(10.dp)),
+                            shape = RoundedCornerShape(10.dp)
                         )
                     }
                 }
@@ -330,17 +330,13 @@ fun FullScreenPlayerDialog(
                     Surface(
                         onClick = onOpenDspStudio,
                         shape = CircleShape,
-                        color = if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.16f) else ObsidianElevated,
+                        color = if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.2f) else ObsidianElevated,
                         modifier = Modifier
-                            .border(
-                                1.dp,
-                                if (!dspState.masterBypass) EmeraldPrimary.copy(alpha = 0.55f) else ObsidianBorder,
-                                CircleShape
-                            )
+                            .minimumInteractiveComponentSize()
                             .testTag("player_open_dsp_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -369,8 +365,8 @@ fun FullScreenPlayerDialog(
                     },
                     colors = SliderDefaults.colors(
                         thumbColor = TextPrimary,
-                        activeTrackColor = EmeraldPrimary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                        activeTrackColor = TextPrimary,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("player_seek_slider")
                 )
@@ -425,9 +421,9 @@ fun FullScreenPlayerDialog(
                     Surface(
                         onClick = { viewModel.playback.togglePlayPause() },
                         shape = CircleShape,
-                        color = EmeraldPrimary,
+                        color = Color.White,
                         shadowElevation = 10.dp,
-                        modifier = Modifier.size(68.dp).testTag("player_play_pause_btn")
+                        modifier = Modifier.size(66.dp).testTag("player_play_pause_btn")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (playback.isBuffering || playback.isResolvingStream) {
@@ -437,7 +433,7 @@ fun FullScreenPlayerDialog(
                                     imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (playback.isPlaying) "Pause" else "Play",
                                     tint = Color.Black,
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier.size(36.dp)
                                 )
                             }
                         }

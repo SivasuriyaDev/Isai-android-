@@ -135,7 +135,7 @@ fun SearchScreen(
                         )
                     },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF121212))
                     },
                     trailingIcon = {
                         if (isSearching) {
@@ -149,12 +149,12 @@ fun SearchScreen(
                                 onClick = { viewModel.updateSearchQuery("") },
                                 modifier = Modifier.testTag("search_clear_button")
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = TextSecondary)
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = Color(0xFF121212))
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = {
@@ -163,12 +163,16 @@ fun SearchScreen(
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = ObsidianCard,
-                        unfocusedContainerColor = ObsidianCard,
-                        focusedBorderColor = EmeraldPrimary,
-                        unfocusedBorderColor = ObsidianBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = Color.Black,
+                        unfocusedTextColor = Color.Black,
+                        focusedLeadingIconColor = Color.Black,
+                        unfocusedLeadingIconColor = Color.Black,
+                        focusedPlaceholderColor = Color(0xFF535353),
+                        unfocusedPlaceholderColor = Color(0xFF535353),
                         cursorColor = EmeraldPrimary
                     ),
                     modifier = Modifier
@@ -213,7 +217,7 @@ fun SearchScreen(
                             containerColor = ObsidianCard,
                             labelColor = TextPrimary
                         ),
-                        border = AssistChipDefaults.assistChipBorder(enabled = true, borderColor = ObsidianBorder)
+                        border = null
                     )
                 }
             }
@@ -278,12 +282,11 @@ fun SearchScreen(
                                 PlayingPlaylistContext("search-$query", "Search: $query")
                             )
                         },
-                        shape = RoundedCornerShape(16.dp),
-                        color = ObsidianCard,
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF181818),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -292,8 +295,8 @@ fun SearchScreen(
                             CoverArt(
                                 url = topHit.imageUrl,
                                 title = topHit.title,
-                                modifier = Modifier.size(72.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                modifier = Modifier.size(68.dp),
+                                shape = RoundedCornerShape(6.dp)
                             )
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {

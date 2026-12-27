@@ -96,8 +96,60 @@ data class CachedStreamEntity(
     val audioFormat: String,
     val artworkUrl: String?,
     val durationSec: Int?,
-    val cachedAt: Long
+    val cachedAt: Long,
+    val sourceType: String = "jiosaavn-aac",
+    val sourceLabel: String = "JioSaavn · Full Audio",
+    val sourceId: String? = null,
+    val matchedAlbum: String? = null,
+    val matchedYear: String? = null
 )
+
+@Entity(tableName = "cached_playlists")
+data class CachedPlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String,
+    val coverUrl: String?,
+    val accentColor: Long,
+    val spotifyPlaylistId: String?,
+    val spotifyUrl: String?,
+    val sourceNote: String?,
+    val songsJson: String,
+    val cachedAt: Long
+) {
+    fun toPlaylist(): Playlist {
+        val songs = runCatching { roomJson.decodeFromString<List<Song>>(songsJson) }.getOrDefault(emptyList())
+        return Playlist(
+            id = id,
+            name = name,
+            description = description,
+            coverUrl = coverUrl,
+            accentColor = accentColor,
+            isAuto = false,
+            isSpotifyMatched = true,
+            spotifyPlaylistId = spotifyPlaylistId,
+            spotifyUrl = spotifyUrl,
+            sourceNote = sourceNote,
+            songs = songs,
+            createdAt = cachedAt
+        )
+    }
+
+    companion object {
+        fun fromPlaylist(p: Playlist) = CachedPlaylistEntity(
+            id = p.id,
+            name = p.name,
+            description = p.description,
+            coverUrl = p.coverUrl,
+            accentColor = p.accentColor,
+            spotifyPlaylistId = p.spotifyPlaylistId,
+            spotifyUrl = p.spotifyUrl,
+            sourceNote = p.sourceNote,
+            songsJson = roomJson.encodeToString(p.songs),
+            cachedAt = System.currentTimeMillis()
+        )
+    }
+}
 
 @Entity(tableName = "offline_tracks")
 data class OfflineTrackEntity(

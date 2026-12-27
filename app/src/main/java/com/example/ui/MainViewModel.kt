@@ -64,6 +64,12 @@ class MainViewModel(
     val playlistDownloadProgress: StateFlow<PlaylistDownloadProgress?> =
         repository.offlineManager.playlistProgress
 
+    val resolvedArtworkMap: StateFlow<Map<String, String>> =
+        repository.resolvedArtworkMap
+
+    val resolvedReadyKeys: StateFlow<Set<String>> =
+        repository.resolvedReadyKeys
+
     val dspState: StateFlow<DspState> = prefsStore.dspStateFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DspState())
 
@@ -148,7 +154,9 @@ class MainViewModel(
             notify("This playlist has no tracks yet.")
             return
         }
-        val list = if (shuffle) songs.shuffled() else songs
+        val list = (if (shuffle) songs.shuffled() else songs).map { song ->
+            repository.applySavedCache(song, playlist.coverUrl)
+        }
         playback.playSong(list.first(), list, PlayingPlaylistContext(playlist.id, playlist.name))
     }
 
@@ -250,12 +258,18 @@ class MainViewModel(
 
     // Playlist & Artist opening
     fun openLocalPlaylist(playlist: Playlist) {
-        _selectedPlaylist.value = playlist
+        val enriched = playlist.copy(
+            songs = playlist.songs.map { repository.applySavedCache(it, playlist.coverUrl) }
+        )
+        _selectedPlaylist.value = enriched
+        if (enriched.isSpotifyMatched || enriched.songs.any { it.streamUrl.isBlank() || it.imageUrl.isBlank() || it.imageUrl == enriched.coverUrl }) {
+            repository.hydratePlaylistArtwork(enriched.songs, enriched.coverUrl, maxToFetch = 60, playlistId = enriched.id)
+        }
     }
 
-    fun openDirectoryPlaylist(dirId: String) {
+    fun openDirectoryPlaylist(dirId: String, forceRefresh: Boolean = false) {
         val dir = repository.directoryItems.firstOrNull { it.id == dirId }
-        if (dir != null) {
+        if (dir != null && forceRefresh.not()) {
             _selectedPlaylist.value = Playlist(
                 id = dir.id,
                 name = dir.name,
@@ -265,7 +279,7 @@ class MainViewModel(
                 isSpotifyMatched = true,
                 spotifyPlaylistId = dir.spotifyPlaylistId,
                 spotifyUrl = "https://open.spotify.com/playlist/${dir.spotifyPlaylistId}",
-                sourceNote = "Syncing Spotify ${dir.language} tracks...",
+                sourceNote = "Loading saved ${dir.language} playlist...",
                 songs = if (dir.language.equals("Tamil", ignoreCase = true)) {
                     TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12)
                 } else {
@@ -275,11 +289,23 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isLoadingPlaylist.value = true
-            val loaded = repository.loadDirectoryPlaylist(dirId)
+            val loaded = repository.loadDirectoryPlaylist(dirId, forceRefresh = forceRefresh)
             if (loaded != null) {
                 _selectedPlaylist.value = loaded
+                repository.hydratePlaylistArtwork(loaded.songs, loaded.coverUrl, maxToFetch = 60, playlistId = loaded.id, clearAttempted = forceRefresh)
+                if (forceRefresh) notify("Synced \"${loaded.name}\" (${loaded.songs.size} tracks)")
             }
             _isLoadingPlaylist.value = false
+        }
+    }
+
+    fun resyncPlaylist(playlist: Playlist) {
+        val isDirectory = repository.directoryItems.any { it.id == playlist.id }
+        if (isDirectory) {
+            openDirectoryPlaylist(playlist.id, forceRefresh = true)
+        } else {
+            repository.hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 60, playlistId = playlist.id, clearAttempted = true)
+            notify("Syncing missing links for \"${playlist.name}\"...")
         }
     }
 
@@ -327,6 +353,22 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteCustomPlaylist(playlistId)
             notify("Deleted playlist")
+        }
+    }
+
+    fun isPlaylistSaved(playlist: Playlist, savedList: List<Playlist> = customPlaylists.value): Boolean {
+        return savedList.any {
+            it.id == playlist.id ||
+                it.id == "saved-${playlist.id}" ||
+                (!playlist.spotifyPlaylistId.isNullOrBlank() && it.spotifyPlaylistId == playlist.spotifyPlaylistId)
+        }
+    }
+
+    fun toggleSavePlaylist(playlist: Playlist) {
+        if (playlist.id == "liked-songs") return
+        viewModelScope.launch {
+            val saved = repository.toggleSavePlaylist(playlist)
+            notify(if (saved) "Added \"${playlist.name}\" to Your Library" else "Removed \"${playlist.name}\" from Your Library")
         }
     }
 
