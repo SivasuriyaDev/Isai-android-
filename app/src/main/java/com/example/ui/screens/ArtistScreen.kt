@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -100,12 +101,13 @@ fun ArtistScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF1E442F),
+                                Color(0xFF215236),
                                 ObsidianElevated,
                                 ObsidianBackground
                             )
                         )
                     )
+                    .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {

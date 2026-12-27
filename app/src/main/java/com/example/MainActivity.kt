@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,7 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -109,7 +110,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         setContent {
             IsaiStreamTheme {
@@ -236,11 +240,16 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
 
         Scaffold(
             containerColor = ObsidianBackground,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    Column(modifier = Modifier.fillMaxWidth().background(Color.Transparent)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0B0B0B))
+                            .navigationBarsPadding()
+                    ) {
                         if (hasMiniPlayer) {
                             MiniPlayerBar(
                                 playback = playback,
@@ -250,12 +259,15 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 onTogglePlay = { viewModel.playback.togglePlayPause() },
                                 onNext = { viewModel.playback.skipNext() },
                                 onOpenDsp = { viewModel.setShowDspStudio(true) },
-                                modifier = Modifier.padding(bottom = 4.dp)
+                                modifier = Modifier
+                                    .background(ObsidianBackground)
+                                    .padding(bottom = 4.dp)
                             )
                         }
                         NavigationBar(
                             containerColor = Color(0xFF0B0B0B),
-                            tonalElevation = 0.dp
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
                             topTabs.forEach { tab ->
                                 val selected = when (tab.routeObj) {
@@ -304,7 +316,10 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                 if (useRail) {
                     NavigationRail(
                         containerColor = Color(0xFF0B0B0B),
-                        modifier = Modifier.fillMaxHeight()
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
                     ) {
                         topTabs.forEach { tab ->
                             val selected = when (tab.routeObj) {

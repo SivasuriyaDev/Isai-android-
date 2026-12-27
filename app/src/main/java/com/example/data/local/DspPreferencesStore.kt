@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -32,6 +33,7 @@ class DspPreferencesStore(private val context: Context) {
 
     companion object {
         private val KEY_DSP_STATE = stringPreferencesKey("dsp_state_v2")
+        private val KEY_AUTO_DSP_OUTPUT = booleanPreferencesKey("auto_dsp_output_v1")
         private val KEY_RESUME_SNAPSHOT = stringPreferencesKey("resume_playback_v2")
         private val KEY_LAST_POSITION_MS = longPreferencesKey("last_position_ms_v2")
     }
@@ -41,10 +43,20 @@ class DspPreferencesStore(private val context: Context) {
         runCatching { json.decodeFromString<DspState>(raw) }.getOrDefault(DspState())
     }
 
+    val autoDspOutputFlow: Flow<Boolean> = context.isaiDataStore.data.map { prefs ->
+        prefs[KEY_AUTO_DSP_OUTPUT] ?: true
+    }
+
     suspend fun saveDspState(state: DspState) {
         val encoded = json.encodeToString(state)
         context.isaiDataStore.edit { prefs ->
             prefs[KEY_DSP_STATE] = encoded
+        }
+    }
+
+    suspend fun setAutoDspOutput(enabled: Boolean) {
+        context.isaiDataStore.edit { prefs ->
+            prefs[KEY_AUTO_DSP_OUTPUT] = enabled
         }
     }
 

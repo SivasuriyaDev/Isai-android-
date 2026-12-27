@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -122,9 +125,10 @@ fun PlaylistDetailScreen(
 
     val topBarHeight = 60.dp
     val playBtnSize = 54.dp
+    val statusBarHeightPx = WindowInsets.statusBars.getTop(density).toFloat()
     val topBarHeightPx = with(density) { topBarHeight.toPx() }
     val playBtnSizePx = with(density) { playBtnSize.toPx() }
-    val stickyPlayTopPx = topBarHeightPx - (playBtnSizePx / 2f)
+    val stickyPlayTopPx = statusBarHeightPx + topBarHeightPx - (playBtnSizePx / 2f)
     val coverFadeEndPx = with(density) { 260.dp.toPx() }
     val collapseStartPx = with(density) { 220.dp.toPx() }
     val collapseEndPx = with(density) { 305.dp.toPx() }
@@ -182,8 +186,11 @@ fun PlaylistDetailScreen(
     val isThisPlaylistActive = playback.playingPlaylist?.id == playlist.id && playback.currentSong != null
     val isThisPlaylistPlaying = isThisPlaylistActive && playback.isPlaying
     val accent = Color(playlist.accentColor)
-    val stickyBarColor = remember(accent) {
-        lerp(ObsidianBackground, accent, 0.36f)
+    val stickyTopColor = remember(accent) {
+        lerp(ObsidianBackground, accent, 0.56f)
+    }
+    val stickyBottomColor = remember(accent) {
+        lerp(ObsidianBackground, accent, 0.30f)
     }
 
     Box(
@@ -216,7 +223,11 @@ fun PlaylistDetailScreen(
                         )
                         .padding(horizontal = 16.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                    ) {
                         // Reserves exact space for the pinned top bar (Back arrow / collapsed header)
                         Spacer(modifier = Modifier.height(topBarHeight))
 
@@ -663,7 +674,7 @@ fun PlaylistDetailScreen(
             }
         }
 
-        // Sticky Spotify-style Collapsing Top Header Bar
+        // Sticky Spotify-style Collapsing Top Header Bar (gradient extends all the way behind status bar)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -673,8 +684,16 @@ fun PlaylistDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                stickyTopColor.copy(alpha = headerProgress),
+                                stickyBottomColor.copy(alpha = headerProgress)
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
                     .height(topBarHeight)
-                    .background(stickyBarColor.copy(alpha = headerProgress))
             ) {
                 IconButton(
                     onClick = onBack,
@@ -756,35 +775,33 @@ fun PlaylistDetailScreen(
 
         // Single floating Play/Pause button: rides up with the hero controls row, then pins cleanly on the sticky bar edge
         val isHeroComposed = listState.firstVisibleItemIndex == 0
-        val playBtnTargetY = if (isHeroComposed && heroPlaySlotY >= 0f) {
+        val playBtnTargetY = if (isHeroComposed && heroPlaySlotY > 0f) {
             heroPlaySlotY.coerceAtLeast(stickyPlayTopPx)
         } else {
             stickyPlayTopPx
         }
-        val isPlayBtnReady = !isHeroComposed || heroPlaySlotY >= 0f
+        val showFloatingPlay = !isHeroComposed || heroPlaySlotY > 0f || headerProgress > 0.3f
 
-        Surface(
-            onClick = {
-                if (isThisPlaylistActive) {
-                    viewModel.playback.togglePlayPause()
-                } else {
-                    viewModel.playPlaylist(playlist, shuffle = playback.shuffleEnabled)
-                }
-            },
-            shape = CircleShape,
-            color = EmeraldPrimary,
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 16.dp)
-                .zIndex(3f)
-                .offset { IntOffset(0, playBtnTargetY.roundToInt()) }
-                .graphicsLayer {
-                    alpha = if (isPlayBtnReady) 1f else 0f
-                }
-                .size(playBtnSize)
-                .testTag("playlist_play_all_btn")
-        ) {
+        if (showFloatingPlay) {
+            Surface(
+                onClick = {
+                    if (isThisPlaylistActive) {
+                        viewModel.playback.togglePlayPause()
+                    } else {
+                        viewModel.playPlaylist(playlist, shuffle = playback.shuffleEnabled)
+                    }
+                },
+                shape = CircleShape,
+                color = EmeraldPrimary,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 16.dp)
+                    .zIndex(4f)
+                    .offset { IntOffset(0, playBtnTargetY.roundToInt()) }
+                    .size(playBtnSize)
+                    .testTag("playlist_play_all_btn")
+            ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isThisPlaylistPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -793,6 +810,7 @@ fun PlaylistDetailScreen(
                     modifier = Modifier.size(30.dp)
                 )
             }
+        }
         }
     }
 }

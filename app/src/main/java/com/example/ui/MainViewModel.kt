@@ -5,10 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.audio.AudioOutputRoute
+import com.example.audio.DetectedAudioOutput
 import com.example.audio.DspState
 import com.example.audio.NativeDspBridge
 import com.example.audio.PlaybackController
 import com.example.audio.PlaybackUiState
+import com.example.audio.applyOutputOptimization
 import com.example.data.MusicRepository
 import com.example.data.TamilCatalogData
 import com.example.data.TamilMatching
@@ -72,6 +75,34 @@ class MainViewModel(
 
     val dspState: StateFlow<DspState> = prefsStore.dspStateFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DspState())
+
+    val currentAudioOutput: StateFlow<DetectedAudioOutput> =
+        container.audioOutputDetector.currentOutput
+
+    val autoDspOutputEnabled: StateFlow<Boolean> = prefsStore.autoDspOutputFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    private var lastAutoAppliedRoute: AudioOutputRoute? = null
+
+    init {
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                currentAudioOutput,
+                prefsStore.autoDspOutputFlow
+            ) { output, autoEnabled -> output to autoEnabled }
+                .collect { (output, autoEnabled) ->
+                    if (!autoEnabled) {
+                        lastAutoAppliedRoute = null
+                        return@collect
+                    }
+                    if (lastAutoAppliedRoute != output.route) {
+                        val isRouteSwitch = lastAutoAppliedRoute != null
+                        lastAutoAppliedRoute = output.route
+                        applyAutoOptimizationForRoute(output.route, showToast = isRouteSwitch)
+                    }
+                }
+        }
+    }
 
     // Search
     private val _searchQuery = MutableStateFlow("")
@@ -474,6 +505,38 @@ class MainViewModel(
         NativeDspBridge.updateState(next)
         viewModelScope.launch {
             prefsStore.saveDspState(next)
+        }
+    }
+
+    fun toggleAutoDspOutput(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setAutoDspOutput(enabled)
+            if (enabled) {
+                container.audioOutputDetector.refresh()
+                val output = currentAudioOutput.value
+                lastAutoAppliedRoute = output.route
+                applyAutoOptimizationForRoute(output.route, showToast = true)
+            } else {
+                notify("Auto DSP output optimization paused")
+            }
+        }
+    }
+
+    fun applyAutoOptimizationForCurrentOutput() {
+        container.audioOutputDetector.refresh()
+        val output = currentAudioOutput.value
+        lastAutoAppliedRoute = output.route
+        applyAutoOptimizationForRoute(output.route, showToast = true)
+    }
+
+    private fun applyAutoOptimizationForRoute(route: AudioOutputRoute, showToast: Boolean) {
+        val next = dspState.value.applyOutputOptimization(route)
+        NativeDspBridge.updateState(next)
+        viewModelScope.launch {
+            prefsStore.saveDspState(next)
+        }
+        if (showToast) {
+            notify("DSP optimized for ${route.displayName}")
         }
     }
 

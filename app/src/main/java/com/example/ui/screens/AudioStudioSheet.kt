@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,9 +25,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -37,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,9 +69,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.audio.AudioOutputRoute
 import com.example.audio.BassMode
 import com.example.audio.CompressorMode
 import com.example.audio.DSP_SOUND_PROFILES
+import com.example.audio.DetectedAudioOutput
 import com.example.audio.DspState
 import com.example.audio.DspTelemetry
 import com.example.audio.EQ_BAND_LABELS
@@ -102,6 +112,8 @@ fun AudioStudioDialog(
     onDismiss: () -> Unit
 ) {
     val dspState by viewModel.dspState.collectAsState()
+    val currentOutput by viewModel.currentAudioOutput.collectAsState()
+    val autoOutputEnabled by viewModel.autoDspOutputEnabled.collectAsState()
     var telemetry by remember { mutableStateOf(DspTelemetry()) }
     var freqCurve by remember(dspState) { mutableStateOf(NativeDspBridge.computeFrequencyResponse(64)) }
     var selectedSectionTab by remember { mutableIntStateOf(0) }
@@ -260,6 +272,17 @@ fun AudioStudioDialog(
                     }
                 }
 
+                // Smart Auto Output Optimizer (Speaker / Wired / Bluetooth / USB DAC)
+                item {
+                    SmartOutputOptimizerCard(
+                        detectedOutput = currentOutput,
+                        autoEnabled = autoOutputEnabled,
+                        activeProfileId = dspState.profileId,
+                        onToggleAuto = { viewModel.toggleAutoDspOutput(it) },
+                        onApplyNow = { viewModel.applyAutoOptimizationForCurrentOutput() }
+                    )
+                }
+
                 // 14 Mastering Sound Profiles Carousel
                 item {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -343,6 +366,167 @@ fun AudioStudioDialog(
                         1 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
                         2 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
                         else -> DynamicsAndHearingRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmartOutputOptimizerCard(
+    detectedOutput: DetectedAudioOutput,
+    autoEnabled: Boolean,
+    activeProfileId: String,
+    onToggleAuto: (Boolean) -> Unit,
+    onApplyNow: () -> Unit
+) {
+    val activeRoute = detectedOutput.route
+    val routeIcon = when (activeRoute) {
+        AudioOutputRoute.SPEAKER -> Icons.Rounded.Speaker
+        AudioOutputRoute.WIRED_HEADPHONES -> Icons.Rounded.Headphones
+        AudioOutputRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+        AudioOutputRoute.USB_DAC -> Icons.Rounded.Usb
+    }
+    val isOptimizedActive = activeProfileId == activeRoute.profileId
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .border(
+                1.dp,
+                if (autoEnabled) EmeraldPrimary.copy(alpha = 0.55f) else ObsidianBorder,
+                RoundedCornerShape(16.dp)
+            )
+            .testTag("dsp_auto_output_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(EmeraldPrimary.copy(alpha = 0.16f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = routeIcon,
+                            contentDescription = activeRoute.displayName,
+                            tint = EmeraldBright,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto Output Optimizer",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitle = detectedOutput.deviceName
+                            ?.takeIf { it.isNotBlank() && !it.equals(activeRoute.displayName, ignoreCase = true) }
+                            ?.let { "${activeRoute.displayName} · $it" }
+                            ?: activeRoute.displayName
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Switch(
+                    checked = autoEnabled,
+                    onCheckedChange = onToggleAuto,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.Black,
+                        checkedTrackColor = EmeraldPrimary
+                    ),
+                    modifier = Modifier.testTag("dsp_auto_output_switch")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = activeRoute.tuningSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AudioOutputRoute.entries.forEach { route ->
+                    val isCurrent = route == activeRoute
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isCurrent) EmeraldPrimary.copy(alpha = 0.18f) else ObsidianElevated,
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (isCurrent) EmeraldPrimary else ObsidianBorder,
+                                CircleShape
+                            )
+                    ) {
+                        Text(
+                            text = route.shortLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isCurrent) EmeraldBright else TextMuted,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!isOptimizedActive) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    onClick = onApplyNow,
+                    shape = CircleShape,
+                    color = EmeraldPrimary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("dsp_auto_apply_now_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Optimize for ${activeRoute.shortLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.Black,
+                            maxLines = 1
+                        )
                     }
                 }
             }
