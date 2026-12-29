@@ -99,6 +99,8 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         jfloat reverbPreDelayMs,
         jfloat reverbMix,
         jboolean hearingEnabled,
+        jint adaptTargetMode,
+        jfloat adaptSoundStrength,
         jfloatArray hearingLeftDb,
         jfloatArray hearingRightDb,
         jboolean compressorEnabled,
@@ -180,6 +182,8 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
     p.reverbMix = reverbMix;
 
     p.hearingEnabled = hearingEnabled == JNI_TRUE;
+    p.adaptTargetMode = adaptTargetMode;
+    p.adaptSoundStrength = adaptSoundStrength;
     if (hearingLeftDb && env->GetArrayLength(hearingLeftDb) >= kNumEqBands) {
         env->GetFloatArrayRegion(hearingLeftDb, 0, kNumEqBands, p.hearingLeftDb.data());
     }

@@ -21,6 +21,13 @@ enum class UhqMode(val nativeId: Int, val label: String, val defaultAmount: Floa
 }
 
 @Serializable
+enum class AdaptTargetMode(val nativeId: Int, val label: String, val summary: String) {
+    CLEAR(0, "Clear", "Crisp vocal & airy detail"),
+    BALANCED(1, "Balanced", "Natural full-range match"),
+    SOFT(2, "Soft", "Warm & fatigue-free highs")
+}
+
+@Serializable
 enum class AdaptSoundPreset(
     val id: String,
     val label: String,
@@ -32,30 +39,34 @@ enum class AdaptSoundPreset(
         "balanced", "Off / Balanced", "Flat reference response",
         List(10) { 0f }, List(10) { 0f }
     ),
+    CUSTOM_CALIBRATED(
+        "calibrated", "My Ear Test", "Custom L/R hearing calibration",
+        List(10) { 0f }, List(10) { 0f }
+    ),
     UNDER_30(
-        "under_30", "Under 30", "Crisp low-mid energy & balanced sparkle",
-        listOf(1.5f, 1.0f, 0.5f, 0.0f, 0.5f, 1.0f, 1.0f, 1.5f, 1.0f, 0.5f),
-        listOf(1.5f, 1.0f, 0.5f, 0.0f, 0.5f, 1.0f, 1.0f, 1.5f, 1.0f, 0.5f)
+        "under_30", "Under 30", "Punchy low-mid energy & clean air",
+        listOf(1.0f, 1.0f, 0.5f, -0.5f, 0.5f, 1.0f, 1.0f, 1.5f, 1.5f, 1.0f),
+        listOf(1.0f, 1.0f, 0.5f, -0.5f, 0.5f, 1.0f, 1.0f, 1.5f, 1.5f, 1.0f)
     ),
     AGE_30_60(
-        "age_30_60", "30–60 Years", "Subtle vocal presence & upper-mid clarity",
-        listOf(1.0f, 0.5f, 0.0f, 0.0f, 0.5f, 1.5f, 2.5f, 3.0f, 2.5f, 2.0f),
-        listOf(1.0f, 0.5f, 0.0f, 0.0f, 0.5f, 1.5f, 2.5f, 3.0f, 2.5f, 2.0f)
+        "age_30_60", "30–60 Years", "Natural vocal presence & crisp upper mids",
+        listOf(0.5f, 0.5f, 0.0f, -0.5f, 0.5f, 1.5f, 2.0f, 2.5f, 2.5f, 2.0f),
+        listOf(0.5f, 0.5f, 0.0f, -0.5f, 0.5f, 1.5f, 2.0f, 2.5f, 2.5f, 2.0f)
     ),
     OVER_60(
-        "over_60", "Over 60", "Clear speech intelligibility & high-band lift",
-        listOf(0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 2.0f, 3.5f, 4.5f, 4.5f, 4.0f),
-        listOf(0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 2.0f, 3.5f, 4.5f, 4.5f, 4.0f)
+        "over_60", "Over 60", "Enhanced speech intelligibility & open highs",
+        listOf(0.5f, 0.5f, 0.0f, -0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 4.0f, 3.5f),
+        listOf(0.5f, 0.5f, 0.0f, -0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 4.0f, 3.5f)
     ),
     WARM_SOFT(
-        "warm_soft", "Soft Ears", "Gentle highs to prevent earphone fatigue",
-        listOf(1.5f, 1.0f, 0.5f, 0.5f, 0.5f, 0.0f, -0.5f, -1.5f, -2.0f, -2.5f),
-        listOf(1.5f, 1.0f, 0.5f, 0.5f, 0.5f, 0.0f, -0.5f, -1.5f, -2.0f, -2.5f)
+        "warm_soft", "Soft Ears", "Gentle highs to prevent IEM fatigue",
+        listOf(1.0f, 1.0f, 0.5f, 0.0f, 0.5f, 0.0f, -0.5f, -1.5f, -2.0f, -2.0f),
+        listOf(1.0f, 1.0f, 0.5f, 0.0f, 0.5f, 0.0f, -0.5f, -1.5f, -2.0f, -2.0f)
     ),
     BRIGHT_DETAIL(
-        "bright_detail", "Bright Detail", "Extra air & micro-detail for IEMs",
-        listOf(0.0f, 0.0f, 0.0f, -0.5f, 0.0f, 1.0f, 2.0f, 3.0f, 3.5f, 3.0f),
-        listOf(0.0f, 0.0f, 0.0f, -0.5f, 0.0f, 1.0f, 2.0f, 3.0f, 3.5f, 3.0f)
+        "bright_detail", "Bright Detail", "Airy sparkle & micro-detail for earphones",
+        listOf(0.0f, 0.0f, 0.0f, -0.5f, 0.0f, 1.0f, 1.5f, 2.5f, 3.0f, 3.0f),
+        listOf(0.0f, 0.0f, 0.0f, -0.5f, 0.0f, 1.0f, 1.5f, 2.5f, 3.0f, 3.0f)
     )
 }
 
@@ -141,11 +152,11 @@ enum class CompressorMode(
     val kneeDb: Float,
     val makeupDb: Float
 ) {
-    GENTLE("Gentle Glue", -18f, 2.0f, 24f, 180f, 10f, 1.5f),
-    VOCAL("Vocal Leveler", -22f, 3.5f, 12f, 140f, 8f, 2.5f),
-    MASTER("Mastering Punch", -15f, 3.0f, 16f, 120f, 6f, 2.0f),
-    BROADCAST("Loudness Lock", -24f, 5.0f, 8f, 110f, 6f, 4.0f),
-    NIGHT("Night Mode DRC", -28f, 6.5f, 6f, 220f, 12f, 5.0f)
+    GENTLE("Gentle Glue", -14f, 1.8f, 22f, 160f, 10f, 0.8f),
+    VOCAL("Vocal Leveler", -19f, 2.8f, 12f, 140f, 8f, 1.8f),
+    MASTER("Mastering Punch", -13f, 2.4f, 16f, 120f, 8f, 1.4f),
+    BROADCAST("Loudness Lock", -21f, 3.8f, 8f, 110f, 8f, 2.8f),
+    NIGHT("Night Mode DRC", -26f, 5.0f, 6f, 220f, 12f, 4.0f)
 }
 
 @Serializable
@@ -156,8 +167,8 @@ data class DspState(
     val outputGainDb: Float = 0f,
     val stereoBalance: Float = 0f,
     val eqEnabled: Boolean = true,
-    val eqGainsDb: List<Float> = listOf(2.5f, 3.0f, 1.5f, -1.0f, 0.5f, 1.5f, 2.0f, 2.5f, 3.0f, 2.0f),
-    val eqQ: List<Float> = listOf(0.9f, 1.0f, 1.1f, 1.15f, 1.15f, 1.15f, 1.15f, 1.1f, 1.0f, 0.9f),
+    val eqGainsDb: List<Float> = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 2.0f, 1.5f),
+    val eqQ: List<Float> = listOf(0.85f, 1.35f, 1.41f, 1.41f, 1.41f, 1.41f, 1.41f, 1.41f, 1.35f, 0.85f),
     val eqShapes: List<EqBandShape> = listOf(
         EqBandShape.LOW_SHELF, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING,
         EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.HIGH_SHELF
@@ -172,37 +183,37 @@ data class DspState(
     // Samsung UHQ Upscaler
     val uhqEnabled: Boolean = true,
     val uhqMode: UhqMode = UhqMode.BANDWIDTH,
-    val uhqAmount: Float = 48f,
+    val uhqAmount: Float = 52f,
     // Adaptive Equal-Loudness (auto scales bass/air with device volume)
     val adaptLoudnessEnabled: Boolean = true,
-    val adaptLoudnessAmount: Float = 55f,
+    val adaptLoudnessAmount: Float = 50f,
     // MaxxBass Virtual Sub-Bass Engine
     val bassEnabled: Boolean = true,
     val bassMode: BassMode = BassMode.PUNCH,
-    val bassIntensity: Float = 54f,
-    val bassFreqHz: Float = 68f,
-    val bassSubLevel: Float = 44f,
-    val bassHarmonics: Float = 38f,
-    val bassSaturation: Float = 22f,
-    val bassBlend: Float = 75f,
+    val bassIntensity: Float = 48f,
+    val bassFreqHz: Float = 64f,
+    val bassSubLevel: Float = 42f,
+    val bassHarmonics: Float = 34f,
+    val bassSaturation: Float = 18f,
+    val bassBlend: Float = 72f,
     // Tube Amp Pro
     val tubeEnabled: Boolean = true,
     val tubeMode: TubeMode = TubeMode.TRIODE,
-    val tubeDrive: Float = 24f,
+    val tubeDrive: Float = 20f,
     val tubeBias: Float = 0.14f,
-    val tubeOddEvenMix: Float = 72f,
-    val tubeOutputDb: Float = 0.5f,
-    val tubeBlend: Float = 65f,
+    val tubeOddEvenMix: Float = 74f,
+    val tubeOutputDb: Float = 0.0f,
+    val tubeBlend: Float = 56f,
     // Dolby Atmos-style 3D Spatial Engine
     val spatialEnabled: Boolean = true,
     val spatialMode: SpatialMode = SpatialMode.WIDE,
-    val spatialWidth: Float = 68f,
-    val spatialCrossfeed: Float = 26f,
-    val spatialHeight: Float = 56f,
+    val spatialWidth: Float = 66f,
+    val spatialCrossfeed: Float = 24f,
+    val spatialHeight: Float = 52f,
     val spatialDialog: Float = 62f,
-    val spatialBlend: Float = 80f,
-    val theaterSubSeparation: Float = 78f,
-    val instrumentClarity: Float = 76f,
+    val spatialBlend: Float = 78f,
+    val theaterSubSeparation: Float = 76f,
+    val instrumentClarity: Float = 72f,
     // Concert Hall Reverb
     val reverbEnabled: Boolean = false,
     val reverbPreset: ReverbPreset = ReverbPreset.STUDIO,
@@ -213,21 +224,23 @@ data class DspState(
     // Adapt Sound L/R Calibration
     val hearingEnabled: Boolean = false,
     val adaptSoundPresetId: String = "balanced",
+    val adaptTargetMode: AdaptTargetMode = AdaptTargetMode.CLEAR,
+    val adaptSoundStrength: Float = 100f,
     val hearingLeftDb: List<Float> = List(10) { 0f },
     val hearingRightDb: List<Float> = List(10) { 0f },
     // 3-Band Multiband Mastering Compressor
     val compressorEnabled: Boolean = true,
     val multibandEnabled: Boolean = true,
     val compressorMode: CompressorMode = CompressorMode.GENTLE,
-    val compThresholdDb: Float = -18f,
-    val compRatio: Float = 2.0f,
-    val compAttackMs: Float = 24f,
-    val compReleaseMs: Float = 180f,
+    val compThresholdDb: Float = -14f,
+    val compRatio: Float = 1.8f,
+    val compAttackMs: Float = 22f,
+    val compReleaseMs: Float = 160f,
     val compKneeDb: Float = 10f,
-    val compMakeupDb: Float = 1.5f,
+    val compMakeupDb: Float = 0.8f,
     // Lookahead True-Peak Limiter
     val limiterEnabled: Boolean = true,
-    val limiterCeilingDb: Float = -0.5f,
+    val limiterCeilingDb: Float = -0.4f,
     val limiterReleaseMs: Float = 80f
 )
 
@@ -263,11 +276,11 @@ val DSP_SOUND_PROFILES = listOf(
         id = "soundalive_plus",
         name = "SoundAlive+ Signature",
         subtitle = "Flagship balance: tight punch, UHQ sparkle, vocal warmth & airy Atmos stage",
-        eqGains = listOf(2.5f, 3.0f, 1.5f, -1.0f, 0.5f, 1.5f, 2.0f, 2.5f, 3.0f, 2.0f),
-        bassEnabled = true, bassMode = BassMode.PUNCH, bassIntensity = 54f,
-        tubeEnabled = true, tubeMode = TubeMode.TRIODE, tubeDrive = 24f,
-        spatialEnabled = true, spatialMode = SpatialMode.WIDE, spatialWidth = 68f,
-        subSeparation = 78f, clarity = 76f,
+        eqGains = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 2.0f, 1.5f),
+        bassEnabled = true, bassMode = BassMode.PUNCH, bassIntensity = 48f,
+        tubeEnabled = true, tubeMode = TubeMode.TRIODE, tubeDrive = 20f,
+        spatialEnabled = true, spatialMode = SpatialMode.WIDE, spatialWidth = 66f,
+        subSeparation = 76f, clarity = 72f,
         reverbEnabled = false, reverbPreset = ReverbPreset.STUDIO, reverbMix = 14f,
         compressorEnabled = true, compressorMode = CompressorMode.GENTLE,
         uhqEnabled = true, uhqMode = UhqMode.BANDWIDTH, uhqAmount = 52f

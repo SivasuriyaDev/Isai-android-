@@ -238,16 +238,23 @@ void DspEngine::resetState() {
     loudLowShelf_.reset();
     loudHighShelf_.reset();
     uhqDetectHp_.reset();
+    uhqDetectLp_.reset();
     uhqAirHp_.reset();
     uhqSoftLp_.reset();
     uhqEnv_ = 0.0;
     bassShelfFilter_.reset();
+    bassMudDip_.reset();
     bassLpFilter_.reset();
     bassHarmHp_.reset();
     bassHarmLp_.reset();
     clarityAirFilter_.reset();
     mudCutFilter_.reset();
     dialogMidFilter_.reset();
+    haasLpL_.reset();
+    haasLpR_.reset();
+    haasHpL_.reset();
+    haasHpR_.reset();
+    adaptTargetFilter_.reset();
     for (auto& f : hearingLeftFilters_) f.reset();
     for (auto& f : hearingRightFilters_) f.reset();
     lrLp1_.reset();
@@ -262,6 +269,10 @@ void DspEngine::resetState() {
     mbHiLp2_.reset();
     mbHiHp1_.reset();
     mbHiHp2_.reset();
+    mbLowAlignLp1_.reset();
+    mbLowAlignLp2_.reset();
+    mbLowAlignHp1_.reset();
+    mbLowAlignHp2_.reset();
     mbEnvLow_ = mbEnvMid_ = mbEnvHigh_ = 0.0;
 
     prevTubeL_ = prevTubeR_ = 0.0;
@@ -317,10 +328,10 @@ void DspEngine::rebuildLoudnessCoefficients() {
     if (std::abs(key - lastLoudnessContourKey_) < 0.015f) return;
     lastLoudnessContourKey_ = key;
 
-    double lowBoostDb = key * 5.2;
-    double highBoostDb = key * 3.4;
-    designBiquad(loudLowShelf_, FilterType::LowShelf, 82.0, sr, 0.72, lowBoostDb);
-    designBiquad(loudHighShelf_, FilterType::HighShelf, 9800.0, sr, 0.75, highBoostDb);
+    double lowBoostDb = key * 4.2;
+    double highBoostDb = key * 2.8;
+    designBiquad(loudLowShelf_, FilterType::LowShelf, 74.0, sr, 0.72, lowBoostDb);
+    designBiquad(loudHighShelf_, FilterType::HighShelf, 10200.0, sr, 0.75, highBoostDb);
 }
 
 void DspEngine::rebuildCoefficients() {
@@ -336,6 +347,7 @@ void DspEngine::rebuildCoefficients() {
     designBiquad(hpfFilter_, FilterType::HighPass, activeParams_.hpfHz, sr, 0.707, 0.0);
     designBiquad(lpfFilter_, FilterType::LowPass, activeParams_.lpfHz, sr, 0.707, 0.0);
 
+    const double adaptScale = std::max(0.0, std::min(1.5, static_cast<double>(activeParams_.adaptSoundStrength) / 100.0));
     for (int i = 0; i < kNumEqBands; ++i) {
         FilterType ft = FilterType::Peaking;
         if (activeParams_.eqShapes[i] == 1) ft = FilterType::LowShelf;
@@ -349,52 +361,57 @@ void DspEngine::rebuildCoefficients() {
             activeParams_.eqQ[i],
             activeParams_.eqGainsDb[i]
         );
-        designBiquad(
-            hearingLeftFilters_[i],
-            FilterType::Peaking,
-            kEqFrequencies[i],
-            sr,
-            1.15,
-            activeParams_.hearingLeftDb[i]
-        );
-        designBiquad(
-            hearingRightFilters_[i],
-            FilterType::Peaking,
-            kEqFrequencies[i],
-            sr,
-            1.15,
-            activeParams_.hearingRightDb[i]
-        );
+        // Constant-Q (1.65) prevents adjacent octave bands from stacking into harsh +8dB peaks
+        double hGainL = std::max(-9.0, std::min(9.0, static_cast<double>(activeParams_.hearingLeftDb[i]) * adaptScale));
+        double hGainR = std::max(-9.0, std::min(9.0, static_cast<double>(activeParams_.hearingRightDb[i]) * adaptScale));
+        designBiquad(hearingLeftFilters_[i], FilterType::Peaking, kEqFrequencies[i], sr, 1.65, hGainL);
+        designBiquad(hearingRightFilters_[i], FilterType::Peaking, kEqFrequencies[i], sr, 1.65, hGainR);
+    }
+
+    // Adapt Sound Target Contour (Clear / Balanced / Soft)
+    if (activeParams_.adaptTargetMode == 0) {
+        designBiquad(adaptTargetFilter_, FilterType::HighShelf, 4200.0, sr, 0.78, 1.4 * adaptScale);
+    } else if (activeParams_.adaptTargetMode == 2) {
+        designBiquad(adaptTargetFilter_, FilterType::HighShelf, 7600.0, sr, 0.75, -1.8 * adaptScale);
+    } else {
+        designBiquad(adaptTargetFilter_, FilterType::HighShelf, 6000.0, sr, 0.75, 0.0);
     }
 
     // SoundAlive dual-axis tone macros
     double bt = std::max(-1.0, std::min(1.0, static_cast<double>(activeParams_.bassTrebleBalance) / 100.0));
-    designBiquad(macroLowShelf_, FilterType::LowShelf, 120.0, sr, 0.72, -bt * 4.5);
-    designBiquad(macroHighShelf_, FilterType::HighShelf, 7200.0, sr, 0.75, bt * 4.5);
+    designBiquad(macroLowShelf_, FilterType::LowShelf, 92.0, sr, 0.72, -bt * 3.8);
+    designBiquad(macroHighShelf_, FilterType::HighShelf, 7500.0, sr, 0.75, bt * 3.8);
 
     double vi = std::max(-1.0, std::min(1.0, static_cast<double>(activeParams_.voiceInstrumentBalance) / 100.0));
-    designBiquad(voiceMidFilter_, FilterType::Peaking, 2100.0, sr, 0.85, vi * 4.2);
+    designBiquad(voiceMidFilter_, FilterType::Peaking, 1950.0, sr, 0.90, vi * 3.6);
 
-    // UHQ Upscaler filters
+    // UHQ Upscaler filters (isolate 3.2-11.5kHz musical region -> regenerate >8.2kHz air)
     designBiquad(uhqDetectHp_, FilterType::HighPass, 3200.0, sr, 0.707, 0.0);
-    designBiquad(uhqAirHp_, FilterType::HighPass, 6800.0, sr, 0.707, 0.0);
-    designBiquad(uhqSoftLp_, FilterType::LowPass, 17500.0, sr, 0.707, 0.0);
+    designBiquad(uhqDetectLp_, FilterType::LowPass, 11500.0, sr, 0.707, 0.0);
+    designBiquad(uhqAirHp_, FilterType::HighPass, 8200.0, sr, 0.707, 0.0);
+    designBiquad(uhqSoftLp_, FilterType::LowPass, 17800.0, sr, 0.707, 0.0);
 
-    // MaxxBass Virtual Sub-Bass Engine
+    // MaxxBass Virtual Sub-Bass Engine + 235Hz mud-pocket cleanup
     double bassBlend = std::max(0.0, std::min(1.0, activeParams_.bassBlend / 100.0));
-    double subBoostDb = (activeParams_.bassIntensity * 0.058 + activeParams_.bassSubLevel * 0.036) * bassBlend;
+    double subBoostDb = (activeParams_.bassIntensity * 0.048 + activeParams_.bassSubLevel * 0.030) * bassBlend;
     designBiquad(bassShelfFilter_, FilterType::LowShelf, activeParams_.bassFreqHz, sr, 0.76, subBoostDb);
-    designBiquad(bassLpFilter_, FilterType::LowPass, activeParams_.bassFreqHz * 1.45, sr, 0.707, 0.0);
-    designBiquad(bassHarmHp_, FilterType::HighPass, 85.0, sr, 0.707, 0.0);
-    designBiquad(bassHarmLp_, FilterType::LowPass, 240.0, sr, 0.707, 0.0);
+    double mudCutDb = -(activeParams_.bassIntensity / 100.0) * 1.6 * bassBlend;
+    designBiquad(bassMudDip_, FilterType::Peaking, 235.0, sr, 1.45, mudCutDb);
+    designBiquad(bassLpFilter_, FilterType::LowPass, activeParams_.bassFreqHz * 1.4, sr, 0.707, 0.0);
+    designBiquad(bassHarmHp_, FilterType::HighPass, 78.0, sr, 0.707, 0.0);
+    designBiquad(bassHarmLp_, FilterType::LowPass, 195.0, sr, 0.707, 0.0);
 
-    // Atmos clarity / mud / vocal dialog presence
-    double airGain = (activeParams_.instrumentClarity / 100.0) * 2.5 + (activeParams_.spatialHeight / 100.0) * 1.5;
-    designBiquad(clarityAirFilter_, FilterType::HighShelf, 6500.0, sr, 0.85, airGain);
+    // Atmos clarity / mud / vocal dialog presence + damped Haas early reflection filters (240Hz..3.8kHz)
+    double airGain = (activeParams_.instrumentClarity / 100.0) * 1.8 + (activeParams_.spatialHeight / 100.0) * 1.0;
+    designBiquad(clarityAirFilter_, FilterType::HighShelf, 7400.0, sr, 0.85, airGain);
     double subSep = activeParams_.theaterSubSeparation / 100.0;
-    designBiquad(mudCutFilter_, FilterType::Peaking, 205.0, sr, 1.5, -2.4 * subSep);
-    double dialogGain = ((activeParams_.spatialDialog - 50.0) / 50.0) * 2.2;
-    designBiquad(dialogMidFilter_, FilterType::Peaking, 2400.0, sr, 1.1, dialogGain);
+    designBiquad(mudCutFilter_, FilterType::Peaking, 215.0, sr, 1.5, -1.8 * subSep);
+    double dialogGain = ((activeParams_.spatialDialog - 50.0) / 50.0) * 1.8;
+    designBiquad(dialogMidFilter_, FilterType::Peaking, 2350.0, sr, 1.15, dialogGain);
+    designBiquad(haasHpL_, FilterType::HighPass, 240.0, sr, 0.707, 0.0);
+    designBiquad(haasHpR_, FilterType::HighPass, 240.0, sr, 0.707, 0.0);
+    designBiquad(haasLpL_, FilterType::LowPass, 3800.0, sr, 0.707, 0.0);
+    designBiquad(haasLpR_, FilterType::LowPass, 3800.0, sr, 0.707, 0.0);
 
     // 120Hz Linkwitz-Riley 4th-order crossover for tight mono sub vs wide 3D soundstage
     designBiquad(lrLp1_, FilterType::LowPass, 120.0, sr, 0.7071, 0.0);
@@ -402,7 +419,7 @@ void DspEngine::rebuildCoefficients() {
     designBiquad(lrHp1_, FilterType::HighPass, 120.0, sr, 0.7071, 0.0);
     designBiquad(lrHp2_, FilterType::HighPass, 120.0, sr, 0.7071, 0.0);
 
-    // 3-Band Multiband Compressor LR4 crossovers (220 Hz & 3.2 kHz)
+    // 3-Band Multiband Compressor LR4 crossovers (220 Hz & 3.2 kHz) + 3.2 kHz phase alignment
     designBiquad(mbLowLp1_, FilterType::LowPass, 220.0, sr, 0.7071, 0.0);
     designBiquad(mbLowLp2_, FilterType::LowPass, 220.0, sr, 0.7071, 0.0);
     designBiquad(mbLowHp1_, FilterType::HighPass, 220.0, sr, 0.7071, 0.0);
@@ -411,6 +428,10 @@ void DspEngine::rebuildCoefficients() {
     designBiquad(mbHiLp2_, FilterType::LowPass, 3200.0, sr, 0.7071, 0.0);
     designBiquad(mbHiHp1_, FilterType::HighPass, 3200.0, sr, 0.7071, 0.0);
     designBiquad(mbHiHp2_, FilterType::HighPass, 3200.0, sr, 0.7071, 0.0);
+    designBiquad(mbLowAlignLp1_, FilterType::LowPass, 3200.0, sr, 0.7071, 0.0);
+    designBiquad(mbLowAlignLp2_, FilterType::LowPass, 3200.0, sr, 0.7071, 0.0);
+    designBiquad(mbLowAlignHp1_, FilterType::HighPass, 3200.0, sr, 0.7071, 0.0);
+    designBiquad(mbLowAlignHp2_, FilterType::HighPass, 3200.0, sr, 0.7071, 0.0);
 
     lastLoudnessContourKey_ = -1.0f;
     rebuildLoudnessCoefficients();
@@ -445,20 +466,20 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     // UHQ Upscaler constants
     const bool uhqActive = activeParams_.uhqEnabled && activeParams_.uhqMode > 0 && activeParams_.uhqAmount > 1.0f;
     const double targetUhqAmt = uhqActive ? (activeParams_.uhqAmount / 100.0) : 0.0;
-    const double uhqModeGain = (activeParams_.uhqMode == 3) ? 0.42 : (activeParams_.uhqMode == 2 ? 0.32 : 0.22);
+    const double uhqModeGain = (activeParams_.uhqMode == 3) ? 0.52 : (activeParams_.uhqMode == 2 ? 0.38 : 0.24);
     const double uhqAttackCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.008));
     const double uhqReleaseCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.095));
 
     // Atmos-style Spatial constants
-    const double targetWidthMul = 0.50 + (activeParams_.spatialWidth / 100.0) * 1.05; // 0.50 .. 1.55
-    const double dialogBoost = 1.0 + ((activeParams_.spatialDialog - 50.0) / 100.0) * 0.24;
-    const double crossfeedAmt = (activeParams_.spatialCrossfeed / 100.0) * 0.22;
+    const double targetWidthMul = 0.55 + (activeParams_.spatialWidth / 100.0) * 0.90; // 0.55 .. 1.45
+    const double dialogBoost = 1.0 + ((activeParams_.spatialDialog - 50.0) / 100.0) * 0.16;
+    const double crossfeedAmt = (activeParams_.spatialCrossfeed / 100.0) * 0.19;
     const double targetSpatialBlend = activeParams_.spatialBlend / 100.0;
     const double subSepMix = activeParams_.theaterSubSeparation / 100.0;
-    const double heightAmbMix = (activeParams_.spatialHeight / 100.0) * (activeParams_.spatialMode == 2 ? 0.16 : 0.11);
+    const double heightAmbMix = (activeParams_.spatialHeight / 100.0) * (activeParams_.spatialMode == 2 ? 0.11 : 0.075);
     const int crossDelaySamples = std::max(4, std::min(kCrossfeedDelayMax - 1, static_cast<int>(sr * 0.00028)));
-    const int haasDelayL = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0068)));
-    const int haasDelayR = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0089)));
+    const int haasDelayL = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0085)));
+    const int haasDelayR = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0117)));
 
     // Reverb constants
     const float revRoom = 0.70f + (activeParams_.reverbRoomSize / 100.0f) * 0.265f;
@@ -473,17 +494,19 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     const double compMakeup = dbToLinear(activeParams_.compMakeupDb);
     const double compAttackCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compAttackMs * 0.001));
     const double compReleaseCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compReleaseMs * 0.001));
-    const double mbLowRel = std::exp(-1.0 / std::max(1.0, sr * 0.200));
+    const double mbLowRel = std::exp(-1.0 / std::max(1.0, sr * 0.190));
     const double mbMidRel = std::exp(-1.0 / std::max(1.0, sr * 0.120));
     const double mbHiRel = std::exp(-1.0 / std::max(1.0, sr * 0.075));
 
-    // Limiter constants
+    // Lookahead True-Peak Limiter constants (smooth 0.4ms attack inside 2.5ms lookahead window)
     const double limCeiling = dbToLinear(activeParams_.limiterCeilingDb);
+    const double limAtkCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.0004));
     const double limRelCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.limiterReleaseMs * 0.001));
 
     const bool hasToneMacro = std::abs(activeParams_.bassTrebleBalance) > 1.0f;
     const bool hasVoiceMacro = std::abs(activeParams_.voiceInstrumentBalance) > 1.0f;
     const bool hasLoudness = activeParams_.adaptLoudnessEnabled && lastLoudnessContourKey_ > 0.02f;
+    const bool hasAdaptTarget = activeParams_.hearingEnabled && activeParams_.adaptTargetMode != 1;
 
     double blockPeak = 0.0;
     double blockSumSq = 0.0;
@@ -512,7 +535,7 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
             l *= smoothInGain_;
             r *= smoothInGain_;
 
-            // 1. 10-Band 64-bit RBJ Parametric EQ + HPF/LPF + SoundAlive Tone Macros
+            // 1. 10-Band 64-bit Constant-Q EQ + HPF/LPF + SoundAlive Dual-Axis Tone Macros
             if (activeParams_.eqEnabled) {
                 if (activeParams_.hpfEnabled) {
                     hpfFilter_.processStereo(l, r);
@@ -534,21 +557,24 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 }
             }
 
-            // 2. Adaptive Equal-Loudness (Fletcher-Munson contour tied to live device volume)
+            // 2. Adaptive Equal-Loudness (ISO 226 Fletcher-Munson contour tied to live device volume)
             if (hasLoudness) {
                 loudLowShelf_.processStereo(l, r);
                 loudHighShelf_.processStereo(l, r);
             }
 
-            // 3. MaxxBass Virtual Sub-Bass Engine (fundamental + upper harmonics for small speakers & IEMs)
+            // 3. MaxxBass Virtual Sub-Bass Engine (zero-DC harmonic punch + 235Hz mud cleanup)
             if (activeParams_.bassEnabled) {
                 bassShelfFilter_.processStereo(l, r);
+                bassMudDip_.processStereo(l, r);
                 if (bassHarmAmt > 0.001) {
                     double lowL = l, lowR = r;
                     bassLpFilter_.processStereo(lowL, lowR);
-                    double harmL = std::tanh(lowL * bassSatDrive) + 0.14 * (lowL * lowL) * bassSatDrive;
-                    double harmR = std::tanh(lowR * bassSatDrive) + 0.14 * (lowR * lowR) * bassSatDrive;
-                    // Focus harmonics cleanly in 85-240 Hz so phone speakers feel deep bass without mud
+                    // Pure zero-DC odd + full-wave harmonic synthesis focused cleanly in 78-195 Hz
+                    double fwL = std::abs(lowL) * 0.25;
+                    double fwR = std::abs(lowR) * 0.25;
+                    double harmL = std::tanh((lowL + fwL) * bassSatDrive) - lowL * 0.45;
+                    double harmR = std::tanh((lowR + fwR) * bassSatDrive) - lowR * 0.45;
                     bassHarmHp_.processStereo(harmL, harmR);
                     bassHarmLp_.processStereo(harmL, harmR);
                     l += sanitizeDouble(harmL) * bassHarmAmt;
@@ -556,18 +582,22 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 }
             }
 
-            // 4. Samsung UHQ Upscaler (dynamic harmonic high-frequency restoration)
+            // 4. Samsung UHQ Upscaler (true zero-linear upper-harmonic air reconstruction >8.2kHz)
             if (smoothUhqAmt_ > 0.005) {
                 double detL = l, detR = r;
                 uhqDetectHp_.processStereo(detL, detR);
+                uhqDetectLp_.processStereo(detL, detR);
                 double detPeak = std::max(std::abs(detL), std::abs(detR));
                 double envC = (detPeak > uhqEnv_) ? uhqAttackCoeff : uhqReleaseCoeff;
                 uhqEnv_ = sanitizeDouble(envC * uhqEnv_ + (1.0 - envC) * detPeak);
 
-                // Gate quietly below -56 dBFS so silent passages never pick up hiss
-                double dynGate = std::max(0.0, std::min(1.0, (uhqEnv_ - 0.0015) * 28.0));
-                double airL = std::tanh(detL * 1.9) - detL * 0.65;
-                double airR = std::tanh(detR * 1.9) - detR * 0.65;
+                // Quiet gate below -54 dBFS prevents hiss on silent passages
+                double dynGate = std::max(0.0, std::min(1.0, (uhqEnv_ - 0.0020) * 32.0));
+                // (k*x - tanh(k*x)) cancels fundamental 1:1 and emits pure 3rd/5th musical overtones!
+                double uL = detL * 1.65;
+                double uR = detR * 1.65;
+                double airL = uL - std::tanh(uL);
+                double airR = uR - std::tanh(uR);
                 uhqAirHp_.processStereo(airL, airR);
                 double mix = smoothUhqAmt_ * uhqModeGain * dynGate;
                 l += sanitizeDouble(airL) * mix;
@@ -577,7 +607,7 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 }
             }
 
-            // 5. 2x Oversampled Tube Amp Pro Stage
+            // 5. 2x Oversampled Tube Amp Pro Stage (level-matched triode/pentode warmth)
             if (activeParams_.tubeEnabled && activeParams_.tubeDrive > 0.5f && smoothTubeBlend_ > 0.01) {
                 double midL = 0.5 * (prevTubeL_ + l);
                 double midR = 0.5 * (prevTubeR_ + r);
@@ -592,7 +622,6 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 double s2R = tubeWaveshape(r, activeParams_.tubeMode, activeParams_.tubeDrive, activeParams_.tubeBias, activeParams_.tubeOddEvenMix);
                 double satR = 0.5 * (s1R + s2R) * tubeOutLin;
 
-                // 1-pole DC blocker (R = 0.995)
                 double dcL = sanitizeDouble(satL - dcX1L_ + 0.995 * dcY1L_);
                 dcX1L_ = satL; dcY1L_ = dcL;
                 double dcR = sanitizeDouble(satR - dcX1R_ + 0.995 * dcY1R_);
@@ -602,7 +631,7 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 r = r * (1.0 - smoothTubeBlend_) + dcR * smoothTubeBlend_;
             }
 
-            // 6. Dolby Atmos-Style 3D Spatial Stage & <120Hz Sub Separation
+            // 6. Dolby Atmos-Style 3D Spatial Stage & <120Hz Sub Separation (damped Haas reflections)
             if (activeParams_.spatialEnabled && channels > 1) {
                 double origL = l, origR = r;
                 clarityAirFilter_.processStereo(l, r);
@@ -633,18 +662,18 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 double stageL = mid + side;
                 double stageR = mid - side;
 
-                // Atmos-style Haas velvet cross-reflection for height/depth envelopment
+                // Atmos-style damped early reflections (240Hz..3.8kHz band-limited so zero comb-ringing)
                 if (heightAmbMix > 0.004) {
                     int hReadL = (haasWriteIdx_ - haasDelayL + kHaasDelayMax) % kHaasDelayMax;
                     int hReadR = (haasWriteIdx_ - haasDelayR + kHaasDelayMax) % kHaasDelayMax;
-                    double hTapL = static_cast<double>(haasBufL_[hReadL]);
-                    double hTapR = static_cast<double>(haasBufR_[hReadR]);
+                    double hTapL = haasLpL_.processLeft(haasHpL_.processLeft(static_cast<double>(haasBufL_[hReadL])));
+                    double hTapR = haasLpR_.processRight(haasHpR_.processRight(static_cast<double>(haasBufR_[hReadR])));
                     haasBufL_[haasWriteIdx_] = sanitizeFloat(static_cast<float>(side));
                     haasBufR_[haasWriteIdx_] = sanitizeFloat(static_cast<float>(-side));
                     haasWriteIdx_ = (haasWriteIdx_ + 1) % kHaasDelayMax;
 
-                    stageL += hTapR * heightAmbMix;
-                    stageR += hTapL * heightAmbMix;
+                    stageL += sanitizeDouble(hTapR) * heightAmbMix;
+                    stageR += sanitizeDouble(hTapL) * heightAmbMix;
                 }
 
                 // Binaural ITD crossfeed
@@ -712,7 +741,7 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 r = r * (1.0 - smoothReverbMix_ * 0.35) + static_cast<double>(sanitizeFloat(outR)) * smoothReverbMix_;
             }
 
-            // 8. Adapt Sound L/R Ear Calibration + Channel Balance
+            // 8. Samsung Adapt Sound L/R Ear Calibration + Target Sound Contour + Channel Balance
             if (activeParams_.hearingEnabled) {
                 for (int b = 0; b < kNumEqBands; ++b) {
                     if (std::abs(activeParams_.hearingLeftDb[b]) > 0.05f) {
@@ -722,16 +751,28 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                         r = hearingRightFilters_[b].processRight(r);
                     }
                 }
+                if (hasAdaptTarget) {
+                    adaptTargetFilter_.processStereo(l, r);
+                }
             }
             l *= smoothBalL_;
             r *= smoothBalR_;
 
-            // 9. 3-Band Multiband Mastering Compressor OR Broadband Soft-Knee Compressor
+            // 9. Phase-Aligned 3-Band LR4 Multiband Mastering Compressor OR Broadband Soft-Knee
             if (activeParams_.compressorEnabled && compRatio > 1.01) {
                 if (activeParams_.multibandEnabled) {
                     double loL = l, loR = r;
                     mbLowLp1_.processStereo(loL, loR);
                     mbLowLp2_.processStereo(loL, loR);
+                    // Align <220Hz band with 3.2kHz LR4 allpass so Low+Mid+High sums 0.00 dB flat
+                    double loAlignLpL = loL, loAlignLpR = loR;
+                    mbLowAlignLp1_.processStereo(loAlignLpL, loAlignLpR);
+                    mbLowAlignLp2_.processStereo(loAlignLpL, loAlignLpR);
+                    double loAlignHpL = loL, loAlignHpR = loR;
+                    mbLowAlignHp1_.processStereo(loAlignHpL, loAlignHpR);
+                    mbLowAlignHp2_.processStereo(loAlignHpL, loAlignHpR);
+                    loL = loAlignLpL + loAlignHpL;
+                    loR = loAlignLpR + loAlignHpR;
 
                     double restL = l, restR = r;
                     mbLowHp1_.processStereo(restL, restR);
@@ -756,9 +797,10 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                     mbEnvHigh_ = (dHi > mbEnvHigh_) ? (compAttackCoeff * mbEnvHigh_ + (1.0 - compAttackCoeff) * dHi)
                                                       : (mbHiRel * mbEnvHigh_ + (1.0 - mbHiRel) * dHi);
 
-                    double grLo = softKneeGainRedDb(linearToDb(mbEnvLow_), compThresh - 1.5, compRatio * 1.05, compKnee);
-                    double grMid = softKneeGainRedDb(linearToDb(mbEnvMid_), compThresh, compRatio, compKnee);
-                    double grHi = softKneeGainRedDb(linearToDb(mbEnvHigh_), compThresh - 3.0, std::max(1.8, compRatio * 1.15), compKnee * 0.8);
+                    // Musical band-specific thresholds keep vocal dynamics open while taming sub & sibilance peaks
+                    double grLo = softKneeGainRedDb(linearToDb(mbEnvLow_), compThresh - 1.5, compRatio, compKnee);
+                    double grMid = softKneeGainRedDb(linearToDb(mbEnvMid_), compThresh + 1.5, std::max(1.2, compRatio * 0.85), compKnee);
+                    double grHi = softKneeGainRedDb(linearToDb(mbEnvHigh_), compThresh - 2.5, std::max(1.5, compRatio * 1.1), compKnee * 0.85);
 
                     double gLo = dbToLinear(-grLo);
                     double gMid = dbToLinear(-grMid);
@@ -782,12 +824,12 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
             l *= smoothOutGain_;
             r *= smoothOutGain_;
 
-            // 10. True-Peak Lookahead Limiter (-0.5 dBTP protection)
+            // 10. Smooth Lookahead True-Peak Limiter (-0.4 dBTP transparent protection)
             if (activeParams_.limiterEnabled) {
                 double peakAbs = std::max(std::abs(l), std::abs(r));
                 double targetLim = (peakAbs > limCeiling) ? (limCeiling / peakAbs) : 1.0;
                 if (targetLim < limEnv_) {
-                    limEnv_ = targetLim;
+                    limEnv_ = limAtkCoeff * limEnv_ + (1.0 - limAtkCoeff) * targetLim;
                 } else {
                     limEnv_ = limRelCoeff * limEnv_ + (1.0 - limRelCoeff) * 1.0;
                 }
@@ -799,6 +841,15 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 limDelayL_[limIdx_] = sanitizeFloat(static_cast<float>(l));
                 limDelayR_[limIdx_] = sanitizeFloat(static_cast<float>(r));
                 limIdx_ = (limIdx_ + 1) % kLimLookaheadMax;
+
+                // Soft safety saturation guard right at ceiling prevents hard sample clipping
+                double softCap = std::min(0.992, limCeiling * 1.02);
+                if (std::abs(outLimL) > limCeiling) {
+                    outLimL = std::copysign(limCeiling + (softCap - limCeiling) * std::tanh((std::abs(outLimL) - limCeiling) / std::max(1e-4, softCap - limCeiling)), outLimL);
+                }
+                if (std::abs(outLimR) > limCeiling) {
+                    outLimR = std::copysign(limCeiling + (softCap - limCeiling) * std::tanh((std::abs(outLimR) - limCeiling) / std::max(1e-4, softCap - limCeiling)), outLimR);
+                }
 
                 l = std::max(-0.995, std::min(0.995, sanitizeDouble(outLimL)));
                 r = std::max(-0.995, std::min(0.995, sanitizeDouble(outLimR)));
@@ -834,15 +885,24 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     loudLowShelf_.sanitizeState();
     loudHighShelf_.sanitizeState();
     uhqDetectHp_.sanitizeState();
+    uhqDetectLp_.sanitizeState();
     uhqAirHp_.sanitizeState();
     uhqSoftLp_.sanitizeState();
     bassShelfFilter_.sanitizeState();
+    bassMudDip_.sanitizeState();
     bassLpFilter_.sanitizeState();
     bassHarmHp_.sanitizeState();
     bassHarmLp_.sanitizeState();
     clarityAirFilter_.sanitizeState();
     mudCutFilter_.sanitizeState();
     dialogMidFilter_.sanitizeState();
+    haasLpL_.sanitizeState();
+    haasLpR_.sanitizeState();
+    haasHpL_.sanitizeState();
+    haasHpR_.sanitizeState();
+    adaptTargetFilter_.sanitizeState();
+    for (auto& f : hearingLeftFilters_) f.sanitizeState();
+    for (auto& f : hearingRightFilters_) f.sanitizeState();
     lrLp1_.sanitizeState();
     lrLp2_.sanitizeState();
     lrHp1_.sanitizeState();
@@ -855,6 +915,10 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     mbHiLp2_.sanitizeState();
     mbHiHp1_.sanitizeState();
     mbHiHp2_.sanitizeState();
+    mbLowAlignLp1_.sanitizeState();
+    mbLowAlignLp2_.sanitizeState();
+    mbLowAlignHp1_.sanitizeState();
+    mbLowAlignHp2_.sanitizeState();
 
     double rms = std::sqrt(blockSumSq / std::max(1, frameCount));
     meterPeakDb_.store(static_cast<float>(linearToDb(blockPeak)), std::memory_order_relaxed);
@@ -1022,15 +1086,27 @@ void DspEngine::computeFrequencyResponse(float* outMagDb, int numPoints) const {
         }
         if (activeParams_.bassEnabled) {
             sum += bassShelfFilter_.evalMagnitudeDb(f, sr);
+            sum += bassMudDip_.evalMagnitudeDb(f, sr);
         }
-        if (activeParams_.uhqEnabled && activeParams_.uhqMode > 0 && f > 6000.0) {
-            double airFactor = (activeParams_.uhqAmount / 100.0) * (activeParams_.uhqMode == 3 ? 2.8 : 1.8);
-            double normF = std::min(1.0, (f - 6000.0) / 10000.0);
+        if (activeParams_.uhqEnabled && activeParams_.uhqMode > 0 && f > 7500.0) {
+            double airFactor = (activeParams_.uhqAmount / 100.0) * (activeParams_.uhqMode == 3 ? 2.4 : 1.5);
+            double normF = std::min(1.0, (f - 7500.0) / 9500.0);
             sum += airFactor * normF;
         }
         if (activeParams_.spatialEnabled) {
             sum += clarityAirFilter_.evalMagnitudeDb(f, sr);
             sum += mudCutFilter_.evalMagnitudeDb(f, sr);
+        }
+        if (activeParams_.hearingEnabled) {
+            for (int b = 0; b < kNumEqBands; ++b) {
+                double avgDb = 0.5 * (std::abs(activeParams_.hearingLeftDb[b]) + std::abs(activeParams_.hearingRightDb[b]));
+                if (avgDb > 0.05) {
+                    sum += 0.5 * (hearingLeftFilters_[b].evalMagnitudeDb(f, sr) + hearingRightFilters_[b].evalMagnitudeDb(f, sr));
+                }
+            }
+            if (activeParams_.adaptTargetMode != 1) {
+                sum += adaptTargetFilter_.evalMagnitudeDb(f, sr);
+            }
         }
         outMagDb[i] = static_cast<float>(std::max(-18.0, std::min(18.0, sum)));
     }

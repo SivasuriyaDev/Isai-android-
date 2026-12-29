@@ -90,6 +90,8 @@ struct DspParams {
 
     // Adapt Sound L/R Hearing Calibration
     bool hearingEnabled = false;
+    int adaptTargetMode = 0; // 0=clear, 1=balanced, 2=soft
+    float adaptSoundStrength = 100.0f; // 0..150%
     std::array<float, kNumEqBands> hearingLeftDb{};
     std::array<float, kNumEqBands> hearingRightDb{};
 
@@ -210,20 +212,25 @@ private:
 
     // UHQ Upscaler filters & dynamic envelope
     Biquad64 uhqDetectHp_;
+    Biquad64 uhqDetectLp_;
     Biquad64 uhqAirHp_;
     Biquad64 uhqSoftLp_;
     double uhqEnv_ = 0.0;
 
     // MaxxBass Virtual Sub-Bass filters
     Biquad64 bassShelfFilter_;
+    Biquad64 bassMudDip_;
     Biquad64 bassLpFilter_;
     Biquad64 bassHarmHp_;
     Biquad64 bassHarmLp_;
 
-    // Spatial clarity & vocal presence
+    // Spatial clarity & vocal presence + damped Haas early-reflection filters
     Biquad64 clarityAirFilter_;
     Biquad64 mudCutFilter_;
     Biquad64 dialogMidFilter_;
+    Biquad64 haasLpL_, haasLpR_;
+    Biquad64 haasHpL_, haasHpR_;
+    Biquad64 adaptTargetFilter_;
     std::array<Biquad64, kNumEqBands> hearingLeftFilters_;
     std::array<Biquad64, kNumEqBands> hearingRightFilters_;
 
@@ -232,10 +239,13 @@ private:
     Biquad64 lrHp1_, lrHp2_;
 
     // 3-Band Linkwitz-Riley 4th-order Multiband Compressor crossovers (220 Hz & 3.2 kHz)
+    // Plus 3.2 kHz LR4 allpass alignment pair on the Low band for 0.00 dB phase-coherent summation
     Biquad64 mbLowLp1_, mbLowLp2_;
     Biquad64 mbLowHp1_, mbLowHp2_;
     Biquad64 mbHiLp1_, mbHiLp2_;
     Biquad64 mbHiHp1_, mbHiHp2_;
+    Biquad64 mbLowAlignLp1_, mbLowAlignLp2_;
+    Biquad64 mbLowAlignHp1_, mbLowAlignHp2_;
     double mbEnvLow_ = 0.0;
     double mbEnvMid_ = 0.0;
     double mbEnvHigh_ = 0.0;

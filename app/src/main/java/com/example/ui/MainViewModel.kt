@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -102,7 +103,12 @@ class MainViewModel(
                     if (lastAutoAppliedRoute != output.route) {
                         val isRouteSwitch = lastAutoAppliedRoute != null
                         lastAutoAppliedRoute = output.route
-                        applyAutoOptimizationForRoute(output.route, showToast = isRouteSwitch)
+                        val persisted = prefsStore.dspStateFlow.first()
+                        if (isRouteSwitch || persisted.profileId.startsWith("auto_")) {
+                            applyAutoOptimizationForRoute(output.route, showToast = isRouteSwitch, baseState = persisted)
+                        } else {
+                            NativeDspBridge.updateState(persisted)
+                        }
                     }
                 }
         }
@@ -550,8 +556,12 @@ class MainViewModel(
         container.deviceVolumeController.refresh()
     }
 
-    private fun applyAutoOptimizationForRoute(route: AudioOutputRoute, showToast: Boolean) {
-        val next = dspState.value.applyOutputOptimization(route)
+    private fun applyAutoOptimizationForRoute(
+        route: AudioOutputRoute,
+        showToast: Boolean,
+        baseState: DspState = dspState.value
+    ) {
+        val next = baseState.applyOutputOptimization(route)
         NativeDspBridge.updateState(next)
         viewModelScope.launch {
             prefsStore.saveDspState(next)
