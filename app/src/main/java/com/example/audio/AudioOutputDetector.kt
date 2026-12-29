@@ -111,9 +111,11 @@ class AudioOutputDetector(context: Context) {
 
         val bluetooth = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                it.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                    (it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    it.type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
         }
         if (bluetooth != null) {
             return DetectedAudioOutput(

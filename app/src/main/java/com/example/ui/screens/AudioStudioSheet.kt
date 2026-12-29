@@ -31,8 +31,11 @@ import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -73,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.example.audio.AdaptSoundPreset
 import com.example.audio.AudioOutputRoute
 import com.example.audio.BassMode
 import com.example.audio.CompressorMode
@@ -85,12 +89,15 @@ import com.example.audio.NativeDspBridge
 import com.example.audio.ReverbPreset
 import com.example.audio.SpatialMode
 import com.example.audio.TubeMode
+import com.example.audio.UhqMode
+import com.example.audio.applyAdaptSoundPreset
 import com.example.audio.applyBassMode
 import com.example.audio.applyCompressorMode
 import com.example.audio.applyProfile
 import com.example.audio.applyReverbPreset
 import com.example.audio.applySpatialMode
 import com.example.audio.applyTubeMode
+import com.example.audio.applyUhqMode
 import com.example.ui.MainViewModel
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldBright
@@ -110,6 +117,7 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AudioStudioDialog(
     viewModel: MainViewModel,
@@ -170,7 +178,7 @@ fun AudioStudioDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Rounded.Equalizer, null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
-                        Text("Audio DSP Studio", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text("SoundAlive+ DSP Studio", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                     }
                 }
 
@@ -197,10 +205,10 @@ fun AudioStudioDialog(
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Real-time C++ FFT Spectrum + Analytical Frequency Response Graph
+                // Real-time C++ FFT Spectrum + Analytical Frequency Response Graph + Active Engine Badges
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -236,12 +244,10 @@ fun AudioStudioDialog(
                                     val h = size.height
                                     val midY = h * 0.5f
 
-                                    // Grid lines (-12, 0, +12 dB)
                                     drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * 0.2f), Offset(w, h * 0.2f), 1f)
                                     drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, midY), Offset(w, midY), 1.5f)
                                     drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, h * 0.8f), Offset(w, h * 0.8f), 1f)
 
-                                    // 32-band Live FFT Spectrum Bars
                                     val bins = telemetry.spectrumBins
                                     if (bins.isNotEmpty()) {
                                         val barSlot = w / bins.size
@@ -260,7 +266,6 @@ fun AudioStudioDialog(
                                         }
                                     }
 
-                                    // 64-point Analytical C++ EQ Curve
                                     if (freqCurve.size >= 2) {
                                         val path = Path()
                                         freqCurve.forEachIndexed { idx, db ->
@@ -276,6 +281,20 @@ fun AudioStudioDialog(
                                         )
                                     }
                                 }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                EngineStatusPill("UHQ", !dspState.masterBypass && dspState.uhqEnabled && dspState.uhqMode != UhqMode.OFF, CyanAccent)
+                                EngineStatusPill("ATMOS 3D", !dspState.masterBypass && dspState.spatialEnabled, VioletAccent)
+                                EngineStatusPill("MB-DRC", !dspState.masterBypass && dspState.compressorEnabled && dspState.multibandEnabled, WarmAmber)
+                                EngineStatusPill("ADAPT", !dspState.masterBypass && dspState.hearingEnabled, EmeraldBright)
+                                EngineStatusPill("LOUDNESS", !dspState.masterBypass && dspState.adaptLoudnessEnabled, RoseAccent)
                             }
                         }
                     }
@@ -345,7 +364,7 @@ fun AudioStudioDialog(
 
                 // Rack Tabs
                 item {
-                    val tabs = listOf("10-Band EQ", "Bass & Tube", "3D Stage & Hall", "Dynamics & Ears")
+                    val tabs = listOf("SoundAlive+", "10-Band EQ", "Bass & Tube", "3D & Hall", "Dynamics & Ears")
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -362,7 +381,8 @@ fun AudioStudioDialog(
                                     selectedLabelColor = Color.Black,
                                     containerColor = ObsidianCard,
                                     labelColor = TextPrimary
-                                )
+                                ),
+                                modifier = Modifier.testTag("dsp_tab_$idx")
                             )
                         }
                     }
@@ -371,11 +391,156 @@ fun AudioStudioDialog(
                 // Active Rack Controls
                 item {
                     when (selectedSectionTab) {
-                        0 -> EqAndFiltersRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
-                        1 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
-                        2 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        0 -> SoundAliveConsoleRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        1 -> EqAndFiltersRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        2 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        3 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
                         else -> DynamicsAndHearingRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineStatusPill(label: String, active: Boolean, color: Color) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) color.copy(alpha = 0.18f) else ObsidianElevated,
+        modifier = Modifier.border(
+            1.dp,
+            if (active) color.copy(alpha = 0.6f) else ObsidianBorder,
+            CircleShape
+        )
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (active) color else TextMuted,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun SoundAliveConsoleRack(
+    dspState: DspState,
+    onUpdate: ((DspState) -> DspState) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Dolby Atmos-style Spatial Preset Selector
+        StudioRackCard(
+            title = "Dolby Atmos 3D Mode",
+            enabled = dspState.spatialEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(spatialEnabled = enabled) } }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp)
+            ) {
+                Icon(Icons.Rounded.SurroundSound, null, tint = VioletAccent, modifier = Modifier.size(16.dp))
+                Text(
+                    "Frequency-split 3D soundstage with Haas height & vocal lock",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SpatialMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.spatialMode == mode && dspState.spatialEnabled,
+                        onClick = { onUpdate { it.applySpatialMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VioletAccent,
+                            selectedLabelColor = Color.White,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+        }
+
+        // Samsung UHQ Upscaler
+        StudioRackCard(
+            title = "UHQ Bit & Air Upscaler",
+            enabled = dspState.uhqEnabled && dspState.uhqMode != UhqMode.OFF,
+            onToggle = { enabled ->
+                onUpdate {
+                    if (enabled && it.uhqMode == UhqMode.OFF) it.applyUhqMode(UhqMode.BANDWIDTH)
+                    else it.copy(uhqEnabled = enabled)
+                }
+            }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp)
+            ) {
+                Icon(Icons.Rounded.HighQuality, null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                Text(dspState.uhqMode.summary, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(UhqMode.entries) { mode ->
+                    FilterChip(
+                        selected = dspState.uhqMode == mode,
+                        onClick = { onUpdate { it.applyUhqMode(mode) } },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanAccent,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("dsp_uhq_${mode.name.lowercase()}")
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Upscaler Strength", dspState.uhqAmount, 0f..100f, "%") { v ->
+                onUpdate { it.copy(uhqAmount = v, uhqEnabled = v > 1f) }
+            }
+        }
+
+        // SoundAlive Dual-Axis Tone Balance + Adaptive Loudness
+        StudioRackCard(
+            title = "SoundAlive Tone Balance",
+            enabled = dspState.eqEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(eqEnabled = enabled) } }
+        ) {
+            DspSliderRow("Bass  ↔  Treble", dspState.bassTrebleBalance, -100f..100f, "") { v ->
+                onUpdate { it.copy(bassTrebleBalance = v) }
+            }
+            DspSliderRow("Instrument  ↔  Voice", dspState.voiceInstrumentBalance, -100f..100f, "") { v ->
+                onUpdate { it.copy(voiceInstrumentBalance = v) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Adaptive Equal-Loudness", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    Text(
+                        "Auto-lifts warmth & air at low volume (Fletcher-Munson)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                Switch(
+                    checked = dspState.adaptLoudnessEnabled,
+                    onCheckedChange = { e -> onUpdate { it.copy(adaptLoudnessEnabled = e) } },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary)
+                )
+            }
+            if (dspState.adaptLoudnessEnabled) {
+                DspSliderRow("Loudness Contour", dspState.adaptLoudnessAmount, 0f..100f, "%") { v ->
+                    onUpdate { it.copy(adaptLoudnessAmount = v) }
                 }
             }
         }
@@ -580,11 +745,27 @@ private fun EqAndFiltersRack(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Subsonic 24 Hz High-Pass", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Subsonic ${dspState.hpfHz.toInt()} Hz High-Pass", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
             Switch(
                 checked = dspState.hpfEnabled,
                 onCheckedChange = { e -> onUpdate { it.copy(hpfEnabled = e) } },
+                colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Ultrasonic ${dspState.lpfHz.toInt()} Hz Low-Pass", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Switch(
+                checked = dspState.lpfEnabled,
+                onCheckedChange = { e -> onUpdate { it.copy(lpfEnabled = e) } },
                 colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary)
             )
         }
@@ -598,7 +779,7 @@ private fun BassAndTubeRack(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioRackCard(
-            title = "Sub-Harmonic Bass Engine",
+            title = "MaxxBass Virtual Sub-Bass Engine",
             enabled = dspState.bassEnabled,
             onToggle = { enabled -> onUpdate { it.copy(bassEnabled = enabled) } }
         ) {
@@ -630,7 +811,7 @@ private fun BassAndTubeRack(
         }
 
         StudioRackCard(
-            title = "2x Oversampled Vacuum Tube Stage",
+            title = "2x Oversampled Tube Amp Pro",
             enabled = dspState.tubeEnabled,
             onToggle = { enabled -> onUpdate { it.copy(tubeEnabled = enabled) } }
         ) {
@@ -670,7 +851,7 @@ private fun SpatialAndReverbRack(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioRackCard(
-            title = "3D Spatial Soundstage & <100Hz Sub Split",
+            title = "3D Atmos Soundstage & <120Hz Sub Split",
             enabled = dspState.spatialEnabled,
             onToggle = { enabled -> onUpdate { it.copy(spatialEnabled = enabled) } }
         ) {
@@ -693,10 +874,16 @@ private fun SpatialAndReverbRack(
             DspSliderRow("Stereo Width", dspState.spatialWidth, 0f..100f, "%") { v ->
                 onUpdate { it.copy(spatialWidth = v) }
             }
+            DspSliderRow("Haas Height Envelopment", dspState.spatialHeight, 0f..100f, "%") { v ->
+                onUpdate { it.copy(spatialHeight = v) }
+            }
+            DspSliderRow("Vocal Dialog Focus", dspState.spatialDialog, 0f..100f, "%") { v ->
+                onUpdate { it.copy(spatialDialog = v) }
+            }
             DspSliderRow("Binaural Crossfeed", dspState.spatialCrossfeed, 0f..100f, "%") { v ->
                 onUpdate { it.copy(spatialCrossfeed = v) }
             }
-            DspSliderRow("Theater <100Hz Sub Split", dspState.theaterSubSeparation, 0f..100f, "%") { v ->
+            DspSliderRow("Theater <120Hz Sub Split", dspState.theaterSubSeparation, 0f..100f, "%") { v ->
                 onUpdate { it.copy(theaterSubSeparation = v) }
             }
             DspSliderRow("Vocal & Air Clarity", dspState.instrumentClarity, 0f..100f, "%") { v ->
@@ -741,11 +928,29 @@ private fun DynamicsAndHearingRack(
     onUpdate: ((DspState) -> DspState) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 3-Band Multiband Mastering Compressor
         StudioRackCard(
-            title = "Soft-Knee Dynamics Compressor",
+            title = "3-Band Mastering Compressor (LR4)",
             enabled = dspState.compressorEnabled,
             onToggle = { enabled -> onUpdate { it.copy(compressorEnabled = enabled) } }
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Split Low / Mid / High (prevents bass ducking vocals)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = dspState.multibandEnabled,
+                    onCheckedChange = { e -> onUpdate { it.copy(multibandEnabled = e) } },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = WarmAmber)
+                )
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(CompressorMode.entries) { mode ->
                     FilterChip(
@@ -773,6 +978,46 @@ private fun DynamicsAndHearingRack(
             }
         }
 
+        // Adapt Sound L/R Ear Calibration + Channel Balance
+        StudioRackCard(
+            title = "Adapt Sound (L/R Ear Profile)",
+            enabled = dspState.hearingEnabled,
+            onToggle = { enabled -> onUpdate { it.copy(hearingEnabled = enabled) } }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 6.dp)
+            ) {
+                Icon(Icons.Rounded.Hearing, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
+                Text(
+                    "Personalize frequencies for your ears & balance L/R output",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(AdaptSoundPreset.entries) { preset ->
+                    FilterChip(
+                        selected = dspState.adaptSoundPresetId == preset.id,
+                        onClick = { onUpdate { it.applyAdaptSoundPreset(preset) } },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldPrimary,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow("Left  ↔  Right Balance", dspState.stereoBalance, -100f..100f, "") { v ->
+                onUpdate { it.copy(stereoBalance = v) }
+            }
+        }
+
+        // True-Peak Lookahead Limiter
         StudioRackCard(
             title = "Lookahead True-Peak Limiter",
             enabled = dspState.limiterEnabled,
@@ -834,7 +1079,7 @@ private fun DspSliderRow(
         ) {
             Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             Text(
-                text = String.format(Locale.US, "%.1f %s", value, unit),
+                text = if (unit.isEmpty()) String.format(Locale.US, "%+.0f", value) else String.format(Locale.US, "%.1f %s", value, unit),
                 style = MaterialTheme.typography.labelSmall,
                 color = EmeraldBright
             )

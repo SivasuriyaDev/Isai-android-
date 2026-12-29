@@ -106,6 +106,11 @@ class MainViewModel(
                     }
                 }
         }
+        viewModelScope.launch {
+            deviceVolume.collect { vol ->
+                NativeDspBridge.setOutputVolumeFraction(vol.fraction)
+            }
+        }
     }
 
     // Search

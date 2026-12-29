@@ -7,6 +7,7 @@ import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @OptIn(UnstableApi::class)
 class CppDspAudioProcessor : BaseAudioProcessor() {
@@ -25,7 +26,7 @@ class CppDspAudioProcessor : BaseAudioProcessor() {
 
         channels = inputAudioFormat.channelCount
         encoding = supportedEncoding
-        NativeDspBridge.configure(inputAudioFormat.sampleRate, channels)
+        runCatching { NativeDspBridge.configure(inputAudioFormat.sampleRate, channels) }
         return inputAudioFormat
     }
 
@@ -33,28 +34,39 @@ class CppDspAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
-        val outBuf = replaceOutputBuffer(remaining)
-        outBuf.put(inputBuffer)
-        outBuf.flip()
-
         val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         val frameSize = bytesPerSample * channels
-        val frameCount = remaining / frameSize
+        val alignedBytes = remaining - (remaining % frameSize)
+        if (alignedBytes <= 0) return
 
-        if (frameCount > 0 && outBuf.isDirect) {
-            if (encoding == C.ENCODING_PCM_FLOAT) {
-                NativeDspBridge.processFloatDirect(outBuf, 0, frameCount, channels)
-            } else {
-                NativeDspBridge.processInt16Direct(outBuf, 0, frameCount, channels)
+        val outBuf = replaceOutputBuffer(alignedBytes).order(ByteOrder.nativeOrder())
+        val originalLimit = inputBuffer.limit()
+        if (alignedBytes < remaining) {
+            inputBuffer.limit(inputBuffer.position() + alignedBytes)
+        }
+        outBuf.put(inputBuffer)
+        if (alignedBytes < remaining) {
+            inputBuffer.limit(originalLimit)
+        }
+        outBuf.flip()
+
+        val frameCount = alignedBytes / frameSize
+        if (frameCount > 0 && outBuf.isDirect && NativeDspBridge.isAvailable()) {
+            runCatching {
+                if (encoding == C.ENCODING_PCM_FLOAT) {
+                    NativeDspBridge.processFloatDirect(outBuf, 0, frameCount, channels)
+                } else {
+                    NativeDspBridge.processInt16Direct(outBuf, 0, frameCount, channels)
+                }
             }
         }
     }
 
     override fun onFlush() {
-        NativeDspBridge.reset()
+        runCatching { NativeDspBridge.reset() }
     }
 
     override fun onReset() {
-        NativeDspBridge.reset()
+        runCatching { NativeDspBridge.reset() }
     }
 }

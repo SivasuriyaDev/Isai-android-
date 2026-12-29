@@ -44,6 +44,13 @@ object NativeDspBridge {
         }
     }
 
+    fun setOutputVolumeFraction(fraction: Float) {
+        val h = ensureHandle()
+        if (h != 0L) {
+            nativeSetVolumeFraction(h, fraction.coerceIn(0f, 1f))
+        }
+    }
+
     fun updateState(state: DspState) {
         val h = ensureHandle()
         if (h == 0L) return
@@ -59,6 +66,7 @@ object NativeDspBridge {
             masterBypass = state.masterBypass,
             inputGainDb = state.inputGainDb,
             outputGainDb = state.outputGainDb,
+            stereoBalance = state.stereoBalance,
             eqEnabled = state.eqEnabled,
             eqGainsDb = eqGains,
             eqQ = eqQ,
@@ -67,6 +75,13 @@ object NativeDspBridge {
             hpfHz = state.hpfHz,
             lpfEnabled = state.lpfEnabled,
             lpfHz = state.lpfHz,
+            bassTrebleBalance = state.bassTrebleBalance,
+            voiceInstrumentBalance = state.voiceInstrumentBalance,
+            uhqEnabled = state.uhqEnabled,
+            uhqMode = state.uhqMode.nativeId,
+            uhqAmount = state.uhqAmount,
+            adaptLoudnessEnabled = state.adaptLoudnessEnabled,
+            adaptLoudnessAmount = state.adaptLoudnessAmount,
             bassEnabled = state.bassEnabled,
             bassMode = state.bassMode.nativeId,
             bassIntensity = state.bassIntensity,
@@ -100,6 +115,7 @@ object NativeDspBridge {
             hearingLeftDb = hearingL,
             hearingRightDb = hearingR,
             compressorEnabled = state.compressorEnabled,
+            multibandEnabled = state.multibandEnabled,
             compThresholdDb = state.compThresholdDb,
             compRatio = state.compRatio,
             compAttackMs = state.compAttackMs,
@@ -152,11 +168,13 @@ object NativeDspBridge {
     private external fun nativeDestroy(handle: Long)
     private external fun nativeConfigure(handle: Long, sampleRate: Int, channelCount: Int)
     private external fun nativeReset(handle: Long)
+    private external fun nativeSetVolumeFraction(handle: Long, volumeFraction: Float)
     private external fun nativeUpdateParams(
         handle: Long,
         masterBypass: Boolean,
         inputGainDb: Float,
         outputGainDb: Float,
+        stereoBalance: Float,
         eqEnabled: Boolean,
         eqGainsDb: FloatArray,
         eqQ: FloatArray,
@@ -165,6 +183,13 @@ object NativeDspBridge {
         hpfHz: Float,
         lpfEnabled: Boolean,
         lpfHz: Float,
+        bassTrebleBalance: Float,
+        voiceInstrumentBalance: Float,
+        uhqEnabled: Boolean,
+        uhqMode: Int,
+        uhqAmount: Float,
+        adaptLoudnessEnabled: Boolean,
+        adaptLoudnessAmount: Float,
         bassEnabled: Boolean,
         bassMode: Int,
         bassIntensity: Float,
@@ -198,6 +223,7 @@ object NativeDspBridge {
         hearingLeftDb: FloatArray,
         hearingRightDb: FloatArray,
         compressorEnabled: Boolean,
+        multibandEnabled: Boolean,
         compThresholdDb: Float,
         compRatio: Float,
         compAttackMs: Float,

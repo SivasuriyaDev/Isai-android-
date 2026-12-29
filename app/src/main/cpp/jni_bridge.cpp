@@ -37,6 +37,15 @@ Java_com_example_audio_NativeDspBridge_nativeReset(JNIEnv* /*env*/, jobject /*th
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_audio_NativeDspBridge_nativeSetVolumeFraction(
+        JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jfloat volumeFraction) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        engine->setDeviceVolumeFraction(volumeFraction);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         JNIEnv* env,
         jobject /*thiz*/,
@@ -44,6 +53,7 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         jboolean masterBypass,
         jfloat inputGainDb,
         jfloat outputGainDb,
+        jfloat stereoBalance,
         jboolean eqEnabled,
         jfloatArray eqGainsDb,
         jfloatArray eqQ,
@@ -52,6 +62,13 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         jfloat hpfHz,
         jboolean lpfEnabled,
         jfloat lpfHz,
+        jfloat bassTrebleBalance,
+        jfloat voiceInstrumentBalance,
+        jboolean uhqEnabled,
+        jint uhqMode,
+        jfloat uhqAmount,
+        jboolean adaptLoudnessEnabled,
+        jfloat adaptLoudnessAmount,
         jboolean bassEnabled,
         jint bassMode,
         jfloat bassIntensity,
@@ -85,6 +102,7 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         jfloatArray hearingLeftDb,
         jfloatArray hearingRightDb,
         jboolean compressorEnabled,
+        jboolean multibandEnabled,
         jfloat compThresholdDb,
         jfloat compRatio,
         jfloat compAttackMs,
@@ -102,11 +120,19 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
     p.masterBypass = masterBypass == JNI_TRUE;
     p.inputGainDb = inputGainDb;
     p.outputGainDb = outputGainDb;
+    p.stereoBalance = stereoBalance;
     p.eqEnabled = eqEnabled == JNI_TRUE;
     p.hpfEnabled = hpfEnabled == JNI_TRUE;
     p.hpfHz = hpfHz;
     p.lpfEnabled = lpfEnabled == JNI_TRUE;
     p.lpfHz = lpfHz;
+    p.bassTrebleBalance = bassTrebleBalance;
+    p.voiceInstrumentBalance = voiceInstrumentBalance;
+    p.uhqEnabled = uhqEnabled == JNI_TRUE;
+    p.uhqMode = uhqMode;
+    p.uhqAmount = uhqAmount;
+    p.adaptLoudnessEnabled = adaptLoudnessEnabled == JNI_TRUE;
+    p.adaptLoudnessAmount = adaptLoudnessAmount;
 
     if (eqGainsDb && env->GetArrayLength(eqGainsDb) >= kNumEqBands) {
         env->GetFloatArrayRegion(eqGainsDb, 0, kNumEqBands, p.eqGainsDb.data());
@@ -162,6 +188,7 @@ Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
     }
 
     p.compressorEnabled = compressorEnabled == JNI_TRUE;
+    p.multibandEnabled = multibandEnabled == JNI_TRUE;
     p.compThresholdDb = compThresholdDb;
     p.compRatio = compRatio;
     p.compAttackMs = compAttackMs;

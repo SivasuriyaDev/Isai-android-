@@ -25,6 +25,7 @@ struct DspParams {
     bool masterBypass = false;
     float inputGainDb = 0.0f;
     float outputGainDb = 0.0f;
+    float stereoBalance = 0.0f; // -100 (L) .. 0 (C) .. +100 (R)
 
     // 10-band EQ + HPF/LPF
     bool eqEnabled = true;
@@ -36,7 +37,21 @@ struct DspParams {
     bool lpfEnabled = false;
     float lpfHz = 18500.0f;
 
-    // Bass Engine
+    // Samsung SoundAlive Dual-Axis Tone Macros
+    float bassTrebleBalance = 0.0f;      // -100 (Bass Heavy) .. +100 (Treble Crisp)
+    float voiceInstrumentBalance = 0.0f; // -100 (Instruments) .. +100 (Vocals)
+
+    // Samsung UHQ Upscaler (Bit & Bandwidth Extension)
+    bool uhqEnabled = true;
+    int uhqMode = 2;          // 0=off, 1=bit_restore, 2=bandwidth_extend, 3=hires_air
+    float uhqAmount = 48.0f;  // 0..100
+
+    // Adaptive Equal-Loudness (Fletcher-Munson contour driven by real device volume)
+    bool adaptLoudnessEnabled = true;
+    float adaptLoudnessAmount = 55.0f; // 0..100
+    float deviceVolumeFraction = 0.7f; // 0..1 live from AudioManager
+
+    // MaxxBass Virtual Sub-Bass Engine
     bool bassEnabled = true;
     int bassMode = 0; // 0=punch, 1=deep_sub, 2=warm, 3=club, 4=cinema
     float bassIntensity = 54.0f;
@@ -46,7 +61,7 @@ struct DspParams {
     float bassSaturation = 22.0f;
     float bassBlend = 75.0f;
 
-    // Tube Amp
+    // Tube Amp Pro (2x Oversampled)
     bool tubeEnabled = true;
     int tubeMode = 0; // 0=triode, 1=pentode, 2=class_a, 3=vintage, 4=overdrive
     float tubeDrive = 24.0f;
@@ -55,9 +70,9 @@ struct DspParams {
     float tubeOutputDb = 0.5f;
     float tubeBlend = 65.0f;
 
-    // Spatial Stage & Sub Separation
+    // Dolby Atmos-Style 3D Spatial Stage & Sub Separation
     bool spatialEnabled = true;
-    int spatialMode = 0; // 0=wide, 1=binaural, 2=theater, 3=studio, 4=speaker
+    int spatialMode = 0; // 0=wide, 1=binaural, 2=theater, 3=studio, 4=speaker, 5=voice
     float spatialWidth = 66.0f;
     float spatialCrossfeed = 26.0f;
     float spatialHeight = 54.0f;
@@ -73,13 +88,14 @@ struct DspParams {
     float reverbPreDelayMs = 8.0f;
     float reverbMix = 14.0f;
 
-    // Adaptive L/R Hearing Calibration
+    // Adapt Sound L/R Hearing Calibration
     bool hearingEnabled = false;
     std::array<float, kNumEqBands> hearingLeftDb{};
     std::array<float, kNumEqBands> hearingRightDb{};
 
-    // Dynamics Compressor
+    // Dynamics Compressor (3-band LR4 multiband mastering option)
     bool compressorEnabled = true;
+    bool multibandEnabled = true;
     float compThresholdDb = -18.0f;
     float compRatio = 2.0f;
     float compAttackMs = 24.0f;
@@ -101,6 +117,17 @@ struct Biquad64 {
 
     void reset() {
         z1L = z2L = z1R = z2R = 0.0;
+    }
+
+    inline void sanitizeState() {
+        if (!(z1L > -1e4 && z1L < 1e4)) z1L = 0.0;
+        if (!(z2L > -1e4 && z2L < 1e4)) z2L = 0.0;
+        if (!(z1R > -1e4 && z1R < 1e4)) z1R = 0.0;
+        if (!(z2R > -1e4 && z2R < 1e4)) z2R = 0.0;
+        if (z1L < 1e-24 && z1L > -1e-24) z1L = 0.0;
+        if (z2L < 1e-24 && z2L > -1e-24) z2L = 0.0;
+        if (z1R < 1e-24 && z1R > -1e-24) z1R = 0.0;
+        if (z2R < 1e-24 && z2R > -1e-24) z2R = 0.0;
     }
 
     inline void processStereo(double& l, double& r) {
@@ -139,11 +166,12 @@ public:
     void configure(int sampleRate, int channelCount);
     void resetState();
     void updateParams(const DspParams& nextParams);
+    void setDeviceVolumeFraction(float volumeFraction);
 
     // Interleaved float PCM processing (in-place)
     void processFloatInterleaved(float* data, int frameCount, int channels);
 
-    // Interleaved 16-bit PCM processing (in-place, dithering on float->int16)
+    // Interleaved 16-bit PCM processing (in-place, TPDF dither on float->int16)
     void processInt16Interleaved(int16_t* data, int frameCount, int channels);
 
     // Telemetry: [0]=peakDb, [1]=rmsDb, [2]=gainReductionDb, [3]=stereoCorr, [4..35]=32 FFT bins (0..1)
@@ -154,6 +182,7 @@ public:
 
 private:
     void rebuildCoefficients();
+    void rebuildLoudnessCoefficients();
     void pushFftSample(float monoSample);
     void computeSpectrumBins();
 
@@ -163,22 +192,53 @@ private:
     DspParams activeParams_;
     DspParams pendingParams_;
     std::atomic<bool> paramsDirty_{true};
-    uint32_t paramWriteLock_{0};
+    std::atomic<float> liveVolumeFraction_{0.7f};
+    std::atomic_flag paramWriteLock_ = ATOMIC_FLAG_INIT;
 
     // Biquad chains
     Biquad64 hpfFilter_;
     Biquad64 lpfFilter_;
     std::array<Biquad64, kNumEqBands> eqFilters_;
+
+    // SoundAlive dual-axis tone & loudness contour filters
+    Biquad64 macroLowShelf_;
+    Biquad64 macroHighShelf_;
+    Biquad64 voiceMidFilter_;
+    Biquad64 loudLowShelf_;
+    Biquad64 loudHighShelf_;
+    float lastLoudnessContourKey_ = -1.0f;
+
+    // UHQ Upscaler filters & dynamic envelope
+    Biquad64 uhqDetectHp_;
+    Biquad64 uhqAirHp_;
+    Biquad64 uhqSoftLp_;
+    double uhqEnv_ = 0.0;
+
+    // MaxxBass Virtual Sub-Bass filters
     Biquad64 bassShelfFilter_;
     Biquad64 bassLpFilter_;
+    Biquad64 bassHarmHp_;
+    Biquad64 bassHarmLp_;
+
+    // Spatial clarity & vocal presence
     Biquad64 clarityAirFilter_;
     Biquad64 mudCutFilter_;
+    Biquad64 dialogMidFilter_;
     std::array<Biquad64, kNumEqBands> hearingLeftFilters_;
     std::array<Biquad64, kNumEqBands> hearingRightFilters_;
 
-    // Linkwitz-Riley 100Hz spatial split (two cascaded 2nd-order Butterworth LP/HP)
+    // Linkwitz-Riley 120Hz spatial split (two cascaded 2nd-order Butterworth LP/HP)
     Biquad64 lrLp1_, lrLp2_;
     Biquad64 lrHp1_, lrHp2_;
+
+    // 3-Band Linkwitz-Riley 4th-order Multiband Compressor crossovers (220 Hz & 3.2 kHz)
+    Biquad64 mbLowLp1_, mbLowLp2_;
+    Biquad64 mbLowHp1_, mbLowHp2_;
+    Biquad64 mbHiLp1_, mbHiLp2_;
+    Biquad64 mbHiHp1_, mbHiHp2_;
+    double mbEnvLow_ = 0.0;
+    double mbEnvMid_ = 0.0;
+    double mbEnvHigh_ = 0.0;
 
     // 2x oversampled tube state (prev sample + DC blocker)
     double prevTubeL_ = 0.0, prevTubeR_ = 0.0;
@@ -190,6 +250,12 @@ private:
     std::array<float, kCrossfeedDelayMax> crossBufL_{};
     std::array<float, kCrossfeedDelayMax> crossBufR_{};
     int crossWriteIdx_ = 0;
+
+    // Atmos-style Haas velvet side reflection buffer (up to ~12ms @ 96kHz)
+    static constexpr int kHaasDelayMax = 1536;
+    std::array<float, kHaasDelayMax> haasBufL_{};
+    std::array<float, kHaasDelayMax> haasBufR_{};
+    int haasWriteIdx_ = 0;
 
     // Schroeder/Freeverb Concert Hall Reverb
     static constexpr int kNumCombs = 8;
@@ -210,7 +276,7 @@ private:
     std::array<CombFilter, kNumCombs> combsL_, combsR_;
     std::array<AllpassFilter, kNumAllpass> allpassL_, allpassR_;
 
-    // Compressor & Limiter state
+    // Broadband Compressor & True-Peak Limiter state
     double compEnv_ = 0.0;
     double limEnv_ = 1.0;
     static constexpr int kLimLookaheadMax = 512;
@@ -219,9 +285,17 @@ private:
     int limIdx_ = 0;
     int limLookaheadSamples_ = 144;
 
-    // Smoothed master gains
+    // Smoothed parameters (eliminates zipper noise & clicks on live slider drags)
     double smoothInGain_ = 1.0;
     double smoothOutGain_ = 1.0;
+    double smoothBalL_ = 1.0;
+    double smoothBalR_ = 1.0;
+    double smoothBassBlend_ = 0.75;
+    double smoothTubeBlend_ = 0.65;
+    double smoothSpatialBlend_ = 0.78;
+    double smoothSpatialWidth_ = 1.15;
+    double smoothReverbMix_ = 0.0;
+    double smoothUhqAmt_ = 0.48;
 
     // Real-time FFT & Metering
     std::array<float, kFftSize> fftRing_{};
