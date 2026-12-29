@@ -23,13 +23,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -38,11 +42,14 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -432,23 +439,31 @@ fun AudioStudioDialog(
                 }
             }
             AdaptSoundWizardDialog(
+                detectedOutput = currentOutput,
+                initialTargetMode = dspState.adaptTargetMode,
+                initialStrength = dspState.adaptSoundStrength,
                 onDismiss = {
                     showAdaptWizard = false
                     if (wasPlaying && !viewModel.playbackState.value.isPlaying) {
                         viewModel.playback.togglePlayPause()
                     }
                 },
-                onComplete = { result ->
+                onComplete = { result, targetMode, strength ->
                     viewModel.updateDsp {
                         it.copy(
                             hearingEnabled = true,
                             adaptSoundPresetId = AdaptSoundPreset.CUSTOM_CALIBRATED.id,
                             hearingLeftDb = result.leftBandsDb,
                             hearingRightDb = result.rightBandsDb,
-                            stereoBalance = result.stereoBalance
+                            customLeftDb = result.leftBandsDb,
+                            customRightDb = result.rightBandsDb,
+                            stereoBalance = result.stereoBalance,
+                            customStereoBalance = result.stereoBalance,
+                            adaptTargetMode = targetMode,
+                            adaptSoundStrength = strength
                         )
                     }
-                    viewModel.notify("Adapt Sound L/R ear profile calibrated")
+                    viewModel.notify("Samsung Adapt Sound L/R optimized (${result.summary})")
                     showAdaptWizard = false
                     if (wasPlaying && !viewModel.playbackState.value.isPlaying) {
                         viewModel.playback.togglePlayPause()
@@ -1062,14 +1077,99 @@ private fun DynamicsAndHearingRack(
     }
 }
 
+private enum class EarEditTarget(val label: String) {
+    LEFT("Left (L)"),
+    RIGHT("Right (R)"),
+    BOTH("L + R Linked")
+}
+
+private enum class AdaptWizardPhase {
+    INTRO,
+    TESTING,
+    RESULT
+}
+
+@Composable
+private fun AdaptAudiogramCanvas(
+    leftDb: List<Float>,
+    rightDb: List<Float>,
+    strength: Float,
+    dimmed: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(82.dp)
+                .background(ObsidianBackground, RoundedCornerShape(10.dp))
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val zeroY = h * 0.68f
+                drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, zeroY), Offset(w, zeroY), 1f)
+
+                val scale = (strength / 100f).coerceIn(0f, 1.5f)
+                val alphaMul = if (dimmed) 0.35f else 1f
+                fun plotEar(bands: List<Float>, color: Color) {
+                    if (bands.size < 2) return
+                    val path = Path()
+                    bands.forEachIndexed { idx, db ->
+                        val x = (idx.toFloat() / (bands.size - 1)) * w
+                        val scaledDb = (db * scale).coerceIn(-4f, 9f)
+                        val y = (zeroY - (scaledDb / 9f) * (zeroY * 0.86f)).coerceIn(4f, h - 4f)
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        drawCircle(
+                            color = color.copy(alpha = alphaMul),
+                            radius = 3.2f,
+                            center = Offset(x, y)
+                        )
+                    }
+                    drawPath(
+                        path = path,
+                        color = color.copy(alpha = alphaMul),
+                        style = Stroke(width = 2.6f, cap = StrokeCap.Round)
+                    )
+                }
+                plotEar(leftDb, CyanAccent)
+                plotEar(rightDb, EmeraldBright)
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("31", "125", "500", "2k", "8k", "16k").forEach { lbl ->
+                Text(lbl, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AdaptSoundCard(
     dspState: DspState,
     onUpdate: ((DspState) -> DspState) -> Unit,
     onStartEarTest: () -> Unit
 ) {
+    var showManualEarTuner by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf(EarEditTarget.LEFT) }
+
+    val hasCustomCurve = remember(dspState.customLeftDb, dspState.customRightDb) {
+        dspState.customLeftDb.any { kotlin.math.abs(it) > 0.05f } ||
+            dspState.customRightDb.any { kotlin.math.abs(it) > 0.05f }
+    }
+    val hasActiveCurve = remember(dspState.hearingLeftDb, dspState.hearingRightDb) {
+        dspState.hearingLeftDb.any { kotlin.math.abs(it) > 0.05f } ||
+            dspState.hearingRightDb.any { kotlin.math.abs(it) > 0.05f }
+    }
+
     StudioRackCard(
-        title = "Adapt Sound (L/R Ear Profile)",
+        title = "Samsung Adapt Sound (L/R Ear)",
         enabled = dspState.hearingEnabled,
         onToggle = { enabled -> onUpdate { it.copy(hearingEnabled = enabled) } }
     ) {
@@ -1080,56 +1180,60 @@ private fun AdaptSoundCard(
         ) {
             Icon(Icons.Rounded.Hearing, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
             Text(
-                "Calibrates Left & Right ears individually for crisp detail without strain",
+                text = if (dspState.hearingEnabled) {
+                    "Optimizing Left & Right ears individually with center-locked loudness"
+                } else {
+                    "Tap A/B or run the 60s L/R Ear Test to match your exact hearing"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
         }
 
-        // L/R Dual Audiogram Preview Canvas
-        if (dspState.hearingEnabled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(74.dp)
-                    .background(ObsidianBackground, RoundedCornerShape(10.dp))
-                    .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val zeroY = h * 0.68f
-                    drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, zeroY), Offset(w, zeroY), 1f)
-
-                    val scale = (dspState.adaptSoundStrength / 100f).coerceIn(0f, 1.5f)
-                    fun plotEar(bands: List<Float>, color: Color) {
-                        if (bands.size < 2) return
-                        val path = Path()
-                        bands.forEachIndexed { idx, db ->
-                            val x = (idx.toFloat() / (bands.size - 1)) * w
-                            val scaledDb = (db * scale).coerceIn(-4f, 8f)
-                            val y = (zeroY - (scaledDb / 8f) * (zeroY * 0.85f)).coerceIn(4f, h - 4f)
-                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(path = path, color = color, style = Stroke(width = 2.6f, cap = StrokeCap.Round))
-                    }
-                    plotEar(dspState.hearingLeftDb, CyanAccent)
-                    plotEar(dspState.hearingRightDb, EmeraldBright)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
+        // L/R Dual Audiogram + A/B Compare Pill (remains visible dimmed while comparing Original!)
+        if (dspState.hearingEnabled || hasActiveCurve) {
+            AdaptAudiogramCanvas(
+                leftDb = dspState.hearingLeftDb,
+                rightDb = dspState.hearingRightDb,
+                strength = dspState.adaptSoundStrength,
+                dimmed = !dspState.hearingEnabled
+            )
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("● Left Ear", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
-                Text("● Right Ear", style = MaterialTheme.typography.labelSmall, color = EmeraldBright)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("● Left Ear", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                    Text("● Right Ear", style = MaterialTheme.typography.labelSmall, color = EmeraldBright)
+                }
+                if (hasActiveCurve) {
+                    FilterChip(
+                        selected = dspState.hearingEnabled,
+                        onClick = { onUpdate { it.copy(hearingEnabled = !it.hearingEnabled) } },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        label = {
+                            Text(if (dspState.hearingEnabled) "A/B: Optimized" else "A/B: Original")
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldPrimary.copy(alpha = 0.22f),
+                            selectedLabelColor = EmeraldBright,
+                            selectedLeadingIconColor = EmeraldBright,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextSecondary,
+                            iconColor = TextSecondary
+                        ),
+                        modifier = Modifier.testTag("dsp_adapt_ab_btn")
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
 
-        // Launch Interactive Pure-Tone Ear Test
+        // Launch Interactive 3-Phase Samsung Ear Test
         Button(
             onClick = onStartEarTest,
             colors = ButtonDefaults.buttonColors(
@@ -1145,8 +1249,8 @@ private fun AdaptSoundCard(
             Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                text = if (dspState.adaptSoundPresetId == AdaptSoundPreset.CUSTOM_CALIBRATED.id) {
-                    "Re-run L/R Ear Calibration Test"
+                text = if (hasCustomCurve || dspState.adaptSoundPresetId == AdaptSoundPreset.CUSTOM_CALIBRATED.id) {
+                    "Re-run Samsung L/R Ear Test"
                 } else {
                     "Personalize My Ears (60s Ear Test)"
                 },
@@ -1157,9 +1261,25 @@ private fun AdaptSoundCard(
 
         Spacer(Modifier.height(10.dp))
 
-        Text("Preset Ear Profiles", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        Text("Preset & Custom Ear Profiles", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
         Spacer(Modifier.height(4.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasCustomCurve || dspState.adaptSoundPresetId == AdaptSoundPreset.CUSTOM_CALIBRATED.id) {
+                item {
+                    val customSelected = dspState.adaptSoundPresetId == AdaptSoundPreset.CUSTOM_CALIBRATED.id && dspState.hearingEnabled
+                    FilterChip(
+                        selected = customSelected,
+                        onClick = { onUpdate { it.applyAdaptSoundPreset(AdaptSoundPreset.CUSTOM_CALIBRATED) } },
+                        label = { Text("My Ear Test") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanAccent,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
             items(AdaptSoundPreset.entries.filter { it != AdaptSoundPreset.CUSTOM_CALIBRATED }) { preset ->
                 FilterChip(
                     selected = dspState.adaptSoundPresetId == preset.id && dspState.hearingEnabled,
@@ -1199,37 +1319,167 @@ private fun AdaptSoundCard(
             onUpdate { it.copy(adaptSoundStrength = v, hearingEnabled = v > 1f || it.hearingEnabled) }
         }
         DspSliderRow("Left  ↔  Right Balance", dspState.stereoBalance, -100f..100f, "") { v ->
-            onUpdate { it.copy(stereoBalance = v) }
+            onUpdate { it.copy(stereoBalance = v, customStereoBalance = v) }
+        }
+
+        // Manual Per-Ear (L vs R) 10-Band Fine-Tuner
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+            onClick = { showManualEarTuner = !showManualEarTuner },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (showManualEarTuner) "Hide Manual L / R Ear Bands" else "Fine-Tune Left & Right Ear Bands",
+                color = CyanAccent
+            )
+        }
+
+        if (showManualEarTuner) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = ObsidianBorder)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Select Ear to Tune", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        val zero = List(10) { 0f }
+                        onUpdate {
+                            it.copy(
+                                hearingLeftDb = zero,
+                                hearingRightDb = zero,
+                                customLeftDb = zero,
+                                customRightDb = zero,
+                                stereoBalance = 0f,
+                                customStereoBalance = 0f
+                            )
+                        }
+                    },
+                    label = { Text("Reset Flat") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = ObsidianElevated,
+                        labelColor = TextSecondary
+                    )
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(EarEditTarget.entries) { target ->
+                    FilterChip(
+                        selected = editTarget == target,
+                        onClick = { editTarget = target },
+                        label = { Text(target.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = if (target == EarEditTarget.LEFT) CyanAccent else EmeraldPrimary,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            EQ_BAND_LABELS.forEachIndexed { idx, bandLabel ->
+                val displayVal = when (editTarget) {
+                    EarEditTarget.LEFT -> dspState.hearingLeftDb.getOrElse(idx) { 0f }
+                    EarEditTarget.RIGHT -> dspState.hearingRightDb.getOrElse(idx) { 0f }
+                    EarEditTarget.BOTH -> 0.5f * (
+                        dspState.hearingLeftDb.getOrElse(idx) { 0f } +
+                            dspState.hearingRightDb.getOrElse(idx) { 0f }
+                        )
+                }
+                DspSliderRow("$bandLabel Hz (${editTarget.label})", displayVal, -4f..9f, "dB") { raw ->
+                    val snapped = (kotlin.math.round(raw * 2f) / 2f).coerceIn(-4f, 9f)
+                    onUpdate { st ->
+                        val nextL = st.hearingLeftDb.toMutableList()
+                        val nextR = st.hearingRightDb.toMutableList()
+                        when (editTarget) {
+                            EarEditTarget.LEFT -> if (idx < nextL.size) nextL[idx] = snapped
+                            EarEditTarget.RIGHT -> if (idx < nextR.size) nextR[idx] = snapped
+                            EarEditTarget.BOTH -> {
+                                if (idx < nextL.size) nextL[idx] = snapped
+                                if (idx < nextR.size) nextR[idx] = snapped
+                            }
+                        }
+                        st.copy(
+                            hearingEnabled = true,
+                            adaptSoundPresetId = AdaptSoundPreset.CUSTOM_CALIBRATED.id,
+                            hearingLeftDb = nextL,
+                            hearingRightDb = nextR,
+                            customLeftDb = nextL,
+                            customRightDb = nextR
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun AdaptSoundWizardDialog(
+    detectedOutput: DetectedAudioOutput,
+    initialTargetMode: AdaptTargetMode,
+    initialStrength: Float,
     onDismiss: () -> Unit,
-    onComplete: (com.example.audio.AdaptCalibrationResult) -> Unit
+    onComplete: (com.example.audio.AdaptCalibrationResult, AdaptTargetMode, Float) -> Unit
 ) {
     val tester = remember { AdaptSoundTester() }
     val scope = rememberCoroutineScope()
     val totalSteps = ADAPT_TEST_BANDS.size * 2
+
+    var phase by remember { mutableStateOf(AdaptWizardPhase.INTRO) }
     var stepIndex by remember { mutableIntStateOf(0) }
-    var currentThresholdDb by remember { mutableFloatStateOf(-28f) }
+    var currentThresholdDb by remember { mutableFloatStateOf(-30f) }
+    var hasSteppedDownConfirm by remember { mutableStateOf(false) }
+
     val leftResults = remember { mutableStateListOf<Float>() }
     val rightResults = remember { mutableStateListOf<Float>() }
+
+    var computedResult by remember { mutableStateOf<com.example.audio.AdaptCalibrationResult?>(null) }
+    var previewOptimized by remember { mutableStateOf(true) }
+    var previewActive by remember { mutableStateOf(true) }
+    var chosenTargetMode by remember { mutableStateOf(initialTargetMode) }
+    var chosenStrength by remember { mutableFloatStateOf(initialStrength) }
 
     val currentEar = if (stepIndex < ADAPT_TEST_BANDS.size) EarSide.LEFT else EarSide.RIGHT
     val bandIdx = stepIndex % ADAPT_TEST_BANDS.size
     val currentBand = ADAPT_TEST_BANDS[bandIdx]
 
     DisposableEffect(Unit) {
-        tester.startTone(scope, currentBand.freqHz, currentEar, currentThresholdDb)
         onDispose {
             tester.stop()
         }
     }
 
-    LaunchedEffect(stepIndex, currentThresholdDb) {
-        tester.updateTone(currentBand.freqHz, currentEar, currentThresholdDb)
+    LaunchedEffect(phase, stepIndex, currentThresholdDb) {
+        if (phase == AdaptWizardPhase.TESTING) {
+            tester.startTone(scope, currentBand.freqHz, currentEar, currentThresholdDb)
+            tester.updateTone(currentBand.freqHz, currentEar, currentThresholdDb)
+        }
+    }
+
+    LaunchedEffect(phase, previewActive, previewOptimized, chosenTargetMode, chosenStrength, computedResult) {
+        val res = computedResult
+        if (phase == AdaptWizardPhase.RESULT && res != null && previewActive) {
+            tester.startPreviewSample(
+                scope = scope,
+                optimized = previewOptimized,
+                leftBandsDb = res.leftBandsDb,
+                rightBandsDb = res.rightBandsDb,
+                stereoBalance = res.stereoBalance,
+                targetMode = chosenTargetMode,
+                strength = chosenStrength
+            )
+        } else if (phase == AdaptWizardPhase.RESULT && !previewActive) {
+            tester.stopPreview()
+        }
     }
 
     fun recordAndAdvance(recordedDb: Float) {
@@ -1240,15 +1490,20 @@ private fun AdaptSoundWizardDialog(
         }
         if (stepIndex + 1 >= totalSteps) {
             tester.stop()
-            onComplete(AdaptSoundTester.buildCalibrationResult(leftResults.toList(), rightResults.toList()))
+            computedResult = AdaptSoundTester.buildCalibrationResult(leftResults.toList(), rightResults.toList())
+            phase = AdaptWizardPhase.RESULT
         } else {
             stepIndex++
-            currentThresholdDb = -28f
+            currentThresholdDb = -30f
+            hasSteppedDownConfirm = false
         }
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            tester.stop()
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -1256,12 +1511,14 @@ private fun AdaptSoundWizardDialog(
             color = ObsidianCard,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .border(1.dp, ObsidianBorder, RoundedCornerShape(22.dp))
                 .testTag("adapt_sound_wizard")
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -1274,114 +1531,351 @@ private fun AdaptSoundWizardDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.Hearing, contentDescription = null, tint = EmeraldBright)
-                        Text("Adapt Sound Ear Test", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text("Samsung Adapt Sound", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = {
+                        tester.stop()
+                        onDismiss()
+                    }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close Ear Test", tint = TextSecondary)
                     }
                 }
 
-                LinearProgressIndicator(
-                    progress = { (stepIndex + 1).toFloat() / totalSteps.toFloat() },
-                    color = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
-                    trackColor = ObsidianElevated,
-                    modifier = Modifier.fillMaxWidth().height(6.dp)
-                )
+                when (phase) {
+                    AdaptWizardPhase.INTRO -> {
+                        val isSpeaker = detectedOutput.route == AudioOutputRoute.SPEAKER
+                        val outIcon = when (detectedOutput.route) {
+                            AudioOutputRoute.WIRED_HEADPHONES -> Icons.Rounded.Headphones
+                            AudioOutputRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+                            AudioOutputRoute.USB_DAC -> Icons.Rounded.Usb
+                            AudioOutputRoute.SPEAKER -> Icons.Rounded.Speaker
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = (if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright).copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = currentEar.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                    Text(
-                        text = "Tone ${stepIndex + 1} of $totalSteps",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSpeaker) WarmAmber.copy(alpha = 0.12f) else EmeraldPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    if (isSpeaker) WarmAmber.copy(alpha = 0.45f) else EmeraldPrimary.copy(alpha = 0.4f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaker) Icons.Rounded.WarningAmber else outIcon,
+                                    contentDescription = null,
+                                    tint = if (isSpeaker) WarmAmber else EmeraldBright,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = detectedOutput.deviceName ?: detectedOutput.route.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (isSpeaker) {
+                                            "For true Left/Right ear separation, plug in earphones or connect Bluetooth headphones first."
+                                        } else {
+                                            "Earphones ready for isolated Left & Right audiometric calibration."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ObsidianBackground, RoundedCornerShape(14.dp))
-                        .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
-                        .padding(vertical = 18.dp, horizontal = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = null,
-                            tint = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = currentBand.label,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
+                            text = "How Samsung L/R Ear Optimization Works",
+                            style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Listen in your ${currentEar.label.lowercase()}. Adjust until barely audible, or tap below.",
+                            text = "1. Find a quiet spot and keep media volume at a comfortable 45–60%.\n" +
+                                "2. We'll play soft pulsed beeps across 8 frequencies (125 Hz – 12 kHz) first in your Left ear, then Right ear.\n" +
+                                "3. Tap \"Yes\" when you hear the beep or \"No\" to boost it cleanly until barely audible.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+
+                        Button(
+                            onClick = {
+                                leftResults.clear()
+                                rightResults.clear()
+                                stepIndex = 0
+                                currentThresholdDb = -30f
+                                hasSteppedDownConfirm = false
+                                phase = AdaptWizardPhase.TESTING
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Start L/R Ear Calibration", fontWeight = FontWeight.Bold)
+                        }
                     }
-                }
 
-                DspSliderRow("Tone Level (Quiet ↔ Louder)", currentThresholdDb, -42f..-12f, "dB") { v ->
-                    currentThresholdDb = v
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (currentThresholdDb < -14f) {
-                                currentThresholdDb = (currentThresholdDb + 6f).coerceAtMost(-12f)
-                            } else {
-                                recordAndAdvance(-12f)
-                            }
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text(
-                            text = if (currentThresholdDb < -14f) "Boost Tone" else "Can't Hear",
-                            color = RoseAccent,
-                            maxLines = 1
+                    AdaptWizardPhase.TESTING -> {
+                        LinearProgressIndicator(
+                            progress = { (stepIndex + 1).toFloat() / totalSteps.toFloat() },
+                            color = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
+                            trackColor = ObsidianElevated,
+                            modifier = Modifier.fillMaxWidth().height(6.dp)
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = (if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = currentEar.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Text(
+                                text = "Tone ${stepIndex + 1} of $totalSteps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ObsidianBackground, RoundedCornerShape(14.dp))
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
+                                .padding(vertical = 18.dp, horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = null,
+                                    tint = if (currentEar == EarSide.LEFT) CyanAccent else EmeraldBright,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = currentBand.label,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (hasSteppedDownConfirm) {
+                                        "Verifying softer beep in your ${currentEar.label.lowercase()}... do you still hear it?"
+                                    } else {
+                                        "Do you hear the pulsing beep in your ${currentEar.label.lowercase()}?"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (hasSteppedDownConfirm) EmeraldBright else TextSecondary
+                                )
+                            }
+                        }
+
+                        DspSliderRow("Manual Fine Level", currentThresholdDb, -42f..-12f, "dB") { v ->
+                            currentThresholdDb = v
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (hasSteppedDownConfirm) {
+                                        // Couldn't hear softer step -> true threshold was previous +3 dB
+                                        recordAndAdvance((currentThresholdDb + 3f).coerceAtMost(-12f))
+                                    } else if (currentThresholdDb < -13f) {
+                                        currentThresholdDb = (currentThresholdDb + 5f).coerceAtMost(-12f)
+                                    } else {
+                                        recordAndAdvance(-12f)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).height(50.dp)
+                            ) {
+                                Text(
+                                    text = if (hasSteppedDownConfirm) {
+                                        "No (Lock Prev)"
+                                    } else if (currentThresholdDb < -13f) {
+                                        "No, Louder"
+                                    } else {
+                                        "Can't Hear"
+                                    },
+                                    color = RoseAccent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    if (!hasSteppedDownConfirm && currentThresholdDb > -38f) {
+                                        // Hughson-Westlake descending confirmation step (-4 dB)
+                                        currentThresholdDb = (currentThresholdDb - 4f).coerceAtLeast(-42f)
+                                        hasSteppedDownConfirm = true
+                                    } else {
+                                        recordAndAdvance(currentThresholdDb)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = Color.Black
+                                ),
+                                modifier = Modifier.weight(1f).height(50.dp)
+                            ) {
+                                Text(
+                                    text = if (hasSteppedDownConfirm) "Yes, Confirm" else "Yes, Hear It",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { recordAndAdvance(currentThresholdDb + 3f) },
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text("Faintly", color = WarmAmber, maxLines = 1)
-                    }
-                    Button(
-                        onClick = { recordAndAdvance(currentThresholdDb) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldPrimary,
-                            contentColor = Color.Black
-                        ),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text("Hear It", fontWeight = FontWeight.Bold, maxLines = 1)
+
+                    AdaptWizardPhase.RESULT -> {
+                        val res = computedResult
+                        if (res != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = EmeraldPrimary.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, EmeraldPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldBright)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "L/R Ear Optimization Ready",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                        Text(res.summary, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    }
+                                }
+                            }
+
+                            AdaptAudiogramCanvas(
+                                leftDb = res.leftBandsDb,
+                                rightDb = res.rightBandsDb,
+                                strength = chosenStrength,
+                                dimmed = !previewOptimized
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("● Left Ear", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                                    Text("● Right Ear", style = MaterialTheme.typography.labelSmall, color = EmeraldBright)
+                                }
+                                FilterChip(
+                                    selected = previewActive,
+                                    onClick = { previewActive = !previewActive },
+                                    label = { Text(if (previewActive) "Mute Sample" else "Play Sample") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ObsidianElevated,
+                                        selectedLabelColor = TextPrimary
+                                    )
+                                )
+                            }
+
+                            // A/B Comparison Toggle in Wizard Result
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !previewOptimized,
+                                    onClick = { previewOptimized = false },
+                                    label = { Text("Original Sound") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RoseAccent.copy(alpha = 0.25f),
+                                        selectedLabelColor = RoseAccent,
+                                        containerColor = ObsidianElevated,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                                FilterChip(
+                                    selected = previewOptimized,
+                                    onClick = { previewOptimized = true },
+                                    label = { Text("L/R Optimized") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = EmeraldPrimary,
+                                        selectedLabelColor = Color.Black,
+                                        containerColor = ObsidianElevated,
+                                        labelColor = TextPrimary
+                                    )
+                                )
+                            }
+
+                            Text("Target Sound Style", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(AdaptTargetMode.entries) { mode ->
+                                    FilterChip(
+                                        selected = chosenTargetMode == mode,
+                                        onClick = { chosenTargetMode = mode },
+                                        label = { Text(mode.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = CyanAccent,
+                                            selectedLabelColor = Color.Black,
+                                            containerColor = ObsidianElevated,
+                                            labelColor = TextPrimary
+                                        )
+                                    )
+                                }
+                            }
+
+                            DspSliderRow("Optimization Strength", chosenStrength, 25f..150f, "%") { v ->
+                                chosenStrength = v
+                            }
+
+                            Button(
+                                onClick = {
+                                    tester.stop()
+                                    onComplete(res, chosenTargetMode, chosenStrength)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("Save & Apply L/R Ear Profile", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }

@@ -167,7 +167,7 @@ data class DspState(
     val outputGainDb: Float = 0f,
     val stereoBalance: Float = 0f,
     val eqEnabled: Boolean = true,
-    val eqGainsDb: List<Float> = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 2.0f, 1.5f),
+    val eqGainsDb: List<Float> = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 1.5f, 1.0f),
     val eqQ: List<Float> = listOf(0.85f, 1.35f, 1.41f, 1.41f, 1.41f, 1.41f, 1.41f, 1.41f, 1.35f, 0.85f),
     val eqShapes: List<EqBandShape> = listOf(
         EqBandShape.LOW_SHELF, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING, EqBandShape.PEAKING,
@@ -183,7 +183,7 @@ data class DspState(
     // Samsung UHQ Upscaler
     val uhqEnabled: Boolean = true,
     val uhqMode: UhqMode = UhqMode.BANDWIDTH,
-    val uhqAmount: Float = 52f,
+    val uhqAmount: Float = 44f,
     // Adaptive Equal-Loudness (auto scales bass/air with device volume)
     val adaptLoudnessEnabled: Boolean = true,
     val adaptLoudnessAmount: Float = 50f,
@@ -199,7 +199,7 @@ data class DspState(
     // Tube Amp Pro
     val tubeEnabled: Boolean = true,
     val tubeMode: TubeMode = TubeMode.TRIODE,
-    val tubeDrive: Float = 20f,
+    val tubeDrive: Float = 18f,
     val tubeBias: Float = 0.14f,
     val tubeOddEvenMix: Float = 74f,
     val tubeOutputDb: Float = 0.0f,
@@ -213,7 +213,7 @@ data class DspState(
     val spatialDialog: Float = 64f,
     val spatialBlend: Float = 80f,
     val theaterSubSeparation: Float = 84f,
-    val instrumentClarity: Float = 80f,
+    val instrumentClarity: Float = 82f,
     // Concert Hall Reverb
     val reverbEnabled: Boolean = false,
     val reverbPreset: ReverbPreset = ReverbPreset.STUDIO,
@@ -228,6 +228,9 @@ data class DspState(
     val adaptSoundStrength: Float = 100f,
     val hearingLeftDb: List<Float> = List(10) { 0f },
     val hearingRightDb: List<Float> = List(10) { 0f },
+    val customLeftDb: List<Float> = List(10) { 0f },
+    val customRightDb: List<Float> = List(10) { 0f },
+    val customStereoBalance: Float = 0f,
     // 3-Band Multiband Mastering Compressor
     val compressorEnabled: Boolean = true,
     val multibandEnabled: Boolean = true,
@@ -275,54 +278,54 @@ val DSP_SOUND_PROFILES = listOf(
     DspSoundProfile(
         id = "soundalive_plus",
         name = "SoundAlive+ Signature",
-        subtitle = "Flagship 3-stem clarity: detached <105Hz theater sub, crisp vocals & wide instruments",
-        eqGains = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 2.0f, 1.5f),
+        subtitle = "Flagship 3-stem clarity: detached <105Hz theater sub, crisp vocals & clean instruments",
+        eqGains = listOf(1.5f, 2.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.5f, 2.0f, 1.5f, 1.0f),
         bassEnabled = true, bassMode = BassMode.PUNCH, bassIntensity = 50f,
         tubeEnabled = true, tubeMode = TubeMode.TRIODE, tubeDrive = 18f,
         spatialEnabled = true, spatialMode = SpatialMode.WIDE, spatialWidth = 70f,
-        subSeparation = 84f, clarity = 80f,
+        subSeparation = 84f, clarity = 84f,
         reverbEnabled = false, reverbPreset = ReverbPreset.STUDIO, reverbMix = 14f,
         compressorEnabled = true, compressorMode = CompressorMode.GENTLE,
-        uhqEnabled = true, uhqMode = UhqMode.BANDWIDTH, uhqAmount = 54f
+        uhqEnabled = true, uhqMode = UhqMode.BANDWIDTH, uhqAmount = 44f
     ),
     DspSoundProfile(
         id = "kollywood_theater",
         name = "Kollywood Dolby Theater",
         subtitle = "Dedicated <105Hz LFE subwoofer punch detached cleanly beneath vocals & strings",
-        eqGains = listOf(4.5f, 4.0f, 1.5f, -2.0f, 0.5f, 2.0f, 3.0f, 3.5f, 3.5f, 2.5f),
+        eqGains = listOf(4.5f, 4.0f, 1.5f, -2.0f, 0.5f, 2.0f, 3.0f, 3.0f, 2.5f, 1.5f),
         bassEnabled = true, bassMode = BassMode.CINEMA, bassIntensity = 80f,
-        tubeEnabled = true, tubeMode = TubeMode.PENTODE, tubeDrive = 30f,
+        tubeEnabled = true, tubeMode = TubeMode.PENTODE, tubeDrive = 28f,
         spatialEnabled = true, spatialMode = SpatialMode.THEATER, spatialWidth = 84f,
-        subSeparation = 96f, clarity = 88f,
+        subSeparation = 96f, clarity = 90f,
         reverbEnabled = true, reverbPreset = ReverbPreset.HALL, reverbMix = 20f,
         compressorEnabled = true, compressorMode = CompressorMode.MASTER,
-        uhqEnabled = true, uhqMode = UhqMode.HIRES_AIR, uhqAmount = 60f
+        uhqEnabled = true, uhqMode = UhqMode.HIRES_AIR, uhqAmount = 48f
     ),
     DspSoundProfile(
         id = "anirudh_kuthu",
         name = "Anirudh Kuthu Bass",
         subtitle = "Hard-hitting 62Hz kick slam, crisp hi-hats & club multiband punch",
-        eqGains = listOf(5.0f, 6.0f, 3.0f, -1.5f, 0.0f, 1.5f, 2.5f, 3.5f, 4.0f, 3.0f),
+        eqGains = listOf(5.0f, 6.0f, 3.0f, -1.5f, 0.0f, 1.5f, 2.5f, 3.0f, 3.0f, 2.0f),
         bassEnabled = true, bassMode = BassMode.CLUB, bassIntensity = 88f,
-        tubeEnabled = true, tubeMode = TubeMode.PENTODE, tubeDrive = 44f,
+        tubeEnabled = true, tubeMode = TubeMode.PENTODE, tubeDrive = 40f,
         spatialEnabled = true, spatialMode = SpatialMode.WIDE, spatialWidth = 72f,
-        subSeparation = 84f, clarity = 80f,
+        subSeparation = 84f, clarity = 84f,
         reverbEnabled = false, reverbPreset = ReverbPreset.STUDIO, reverbMix = 12f,
         compressorEnabled = true, compressorMode = CompressorMode.MASTER,
-        uhqEnabled = true, uhqMode = UhqMode.BANDWIDTH, uhqAmount = 54f
+        uhqEnabled = true, uhqMode = UhqMode.BANDWIDTH, uhqAmount = 44f
     ),
     DspSoundProfile(
         id = "rahman_spatial",
         name = "A.R. Rahman Spatial Hall",
         subtitle = "Lush layered 3D width, concert hall depth & shimmering vocal air",
-        eqGains = listOf(2.0f, 2.5f, 1.0f, -0.5f, 1.0f, 2.0f, 2.5f, 3.0f, 4.0f, 3.5f),
+        eqGains = listOf(2.0f, 2.5f, 1.0f, -0.5f, 1.0f, 2.0f, 2.5f, 3.0f, 3.0f, 2.0f),
         bassEnabled = true, bassMode = BassMode.DEEP_SUB, bassIntensity = 58f,
-        tubeEnabled = true, tubeMode = TubeMode.CLASS_A, tubeDrive = 22f,
+        tubeEnabled = true, tubeMode = TubeMode.CLASS_A, tubeDrive = 20f,
         spatialEnabled = true, spatialMode = SpatialMode.BINAURAL, spatialWidth = 78f,
-        subSeparation = 80f, clarity = 86f,
+        subSeparation = 80f, clarity = 88f,
         reverbEnabled = true, reverbPreset = ReverbPreset.HALL, reverbMix = 26f,
         compressorEnabled = true, compressorMode = CompressorMode.GENTLE,
-        uhqEnabled = true, uhqMode = UhqMode.HIRES_AIR, uhqAmount = 64f
+        uhqEnabled = true, uhqMode = UhqMode.HIRES_AIR, uhqAmount = 50f
     ),
     DspSoundProfile(
         id = "ilaiyaraaja_analog",
@@ -514,12 +517,28 @@ fun DspState.applyUhqMode(mode: UhqMode): DspState = copy(
     uhqAmount = if (mode == UhqMode.OFF) 0f else mode.defaultAmount
 )
 
-fun DspState.applyAdaptSoundPreset(preset: AdaptSoundPreset): DspState = copy(
-    hearingEnabled = preset != AdaptSoundPreset.BALANCED,
-    adaptSoundPresetId = preset.id,
-    hearingLeftDb = preset.leftDb,
-    hearingRightDb = preset.rightDb
-)
+fun DspState.applyAdaptSoundPreset(preset: AdaptSoundPreset): DspState = when (preset) {
+    AdaptSoundPreset.CUSTOM_CALIBRATED -> copy(
+        hearingEnabled = true,
+        adaptSoundPresetId = preset.id,
+        hearingLeftDb = customLeftDb,
+        hearingRightDb = customRightDb,
+        stereoBalance = customStereoBalance
+    )
+    AdaptSoundPreset.BALANCED -> copy(
+        hearingEnabled = false,
+        adaptSoundPresetId = preset.id,
+        hearingLeftDb = preset.leftDb,
+        hearingRightDb = preset.rightDb,
+        stereoBalance = 0f
+    )
+    else -> copy(
+        hearingEnabled = true,
+        adaptSoundPresetId = preset.id,
+        hearingLeftDb = preset.leftDb,
+        hearingRightDb = preset.rightDb
+    )
+}
 
 fun DspState.applyBassMode(mode: BassMode): DspState = copy(
     bassEnabled = true,

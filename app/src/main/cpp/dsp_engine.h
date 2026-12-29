@@ -214,8 +214,11 @@ private:
     Biquad64 uhqDetectHp_;
     Biquad64 uhqDetectLp_;
     Biquad64 uhqAirHp_;
+    Biquad64 uhqAirLp_;
     Biquad64 uhqSoftLp_;
     double uhqEnv_ = 0.0;
+    double prevUhqDetL_ = 0.0;
+    double prevUhqDetR_ = 0.0;
 
     // MaxxBass Virtual Sub-Bass filters
     Biquad64 bassShelfFilter_;
@@ -224,20 +227,32 @@ private:
     Biquad64 bassHarmHp_;
     Biquad64 bassHarmLp_;
 
-    // Spatial clarity & 3-stem separation (Subwoofer / Center Vocal / Stereo Instruments)
+    // Spatial clarity, 3-stem separation & Dynamic De-Hiss
     Biquad64 clarityAirFilter_;
     Biquad64 mudCutFilter_;
     Biquad64 dialogMidFilter_;
     Biquad64 dialogMudCut_;
     Biquad64 dialogAirFilter_;
     Biquad64 sideHp_;
+    Biquad64 sideInstBody_;
     Biquad64 sideVocalPocket_;
+    Biquad64 sideInstPresence_;
     Biquad64 sideInstSparkle_;
+    Biquad64 deHissHp_;
+    Biquad64 deHissSilkShelf_;
+    double deHissEnv_ = 0.0;
+    double deHissLpL_ = 0.0;
+    double deHissLpR_ = 0.0;
+    double deHissAlpha_ = 1.0;
+    double sideTransFast_ = 0.0;
+    double sideTransSlow_ = 0.0;
     Biquad64 haasLpL_, haasLpR_;
     Biquad64 haasHpL_, haasHpR_;
     Biquad64 adaptTargetFilter_;
     std::array<Biquad64, kNumEqBands> hearingLeftFilters_;
     std::array<Biquad64, kNumEqBands> hearingRightFilters_;
+    double adaptGainL_ = 1.0;
+    double adaptGainR_ = 1.0;
 
     // Linkwitz-Riley 105Hz Theater Sub-Bass crossover (two cascaded 2nd-order Butterworth LP/HP)
     Biquad64 lrLp1_, lrLp2_;
