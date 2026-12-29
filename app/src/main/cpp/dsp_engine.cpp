@@ -250,6 +250,11 @@ void DspEngine::resetState() {
     clarityAirFilter_.reset();
     mudCutFilter_.reset();
     dialogMidFilter_.reset();
+    dialogMudCut_.reset();
+    dialogAirFilter_.reset();
+    sideHp_.reset();
+    sideVocalPocket_.reset();
+    sideInstSparkle_.reset();
     haasLpL_.reset();
     haasLpR_.reset();
     haasHpL_.reset();
@@ -401,23 +406,34 @@ void DspEngine::rebuildCoefficients() {
     designBiquad(bassHarmHp_, FilterType::HighPass, 78.0, sr, 0.707, 0.0);
     designBiquad(bassHarmLp_, FilterType::LowPass, 195.0, sr, 0.707, 0.0);
 
-    // Atmos clarity / mud / vocal dialog presence + damped Haas early reflection filters (240Hz..3.8kHz)
-    double airGain = (activeParams_.instrumentClarity / 100.0) * 1.8 + (activeParams_.spatialHeight / 100.0) * 1.0;
-    designBiquad(clarityAirFilter_, FilterType::HighShelf, 7400.0, sr, 0.85, airGain);
+    // 3-Stem Theater Separation (Subwoofer <105Hz / Center Vocal Mid / Wide Stereo Instruments)
+    double instClarity = activeParams_.instrumentClarity / 100.0;
     double subSep = activeParams_.theaterSubSeparation / 100.0;
-    designBiquad(mudCutFilter_, FilterType::Peaking, 215.0, sr, 1.5, -1.8 * subSep);
-    double dialogGain = ((activeParams_.spatialDialog - 50.0) / 50.0) * 1.8;
-    designBiquad(dialogMidFilter_, FilterType::Peaking, 2350.0, sr, 1.15, dialogGain);
+    double airGain = instClarity * 1.4 + (activeParams_.spatialHeight / 100.0) * 0.9;
+    designBiquad(clarityAirFilter_, FilterType::HighShelf, 7800.0, sr, 0.85, airGain);
+    designBiquad(mudCutFilter_, FilterType::Peaking, 210.0, sr, 1.35, -2.5 * subSep);
+
+    double dialogDelta = (activeParams_.spatialDialog - 50.0) / 50.0; // -1..+1
+    double dialogGain = 0.9 * instClarity + dialogDelta * 1.8;
+    designBiquad(dialogMidFilter_, FilterType::Peaking, 2250.0, sr, 1.15, dialogGain);
+    designBiquad(dialogMudCut_, FilterType::Peaking, 195.0, sr, 1.45, -1.6 * subSep);
+    designBiquad(dialogAirFilter_, FilterType::Peaking, 5400.0, sr, 1.30, 1.1 * instClarity + std::max(0.0, dialogDelta) * 0.8);
+
+    // Side channel: HPF at 165Hz locks bass dead-center; 2.05kHz pocket gives vocals open center space; 6.8kHz adds instrument sparkle
+    designBiquad(sideHp_, FilterType::HighPass, 165.0, sr, 0.707, 0.0);
+    designBiquad(sideVocalPocket_, FilterType::Peaking, 2050.0, sr, 1.15, -(1.1 * instClarity + 0.5 * subSep));
+    designBiquad(sideInstSparkle_, FilterType::HighShelf, 6600.0, sr, 0.82, 2.2 * instClarity);
+
     designBiquad(haasHpL_, FilterType::HighPass, 240.0, sr, 0.707, 0.0);
     designBiquad(haasHpR_, FilterType::HighPass, 240.0, sr, 0.707, 0.0);
     designBiquad(haasLpL_, FilterType::LowPass, 3800.0, sr, 0.707, 0.0);
     designBiquad(haasLpR_, FilterType::LowPass, 3800.0, sr, 0.707, 0.0);
 
-    // 120Hz Linkwitz-Riley 4th-order crossover for tight mono sub vs wide 3D soundstage
-    designBiquad(lrLp1_, FilterType::LowPass, 120.0, sr, 0.7071, 0.0);
-    designBiquad(lrLp2_, FilterType::LowPass, 120.0, sr, 0.7071, 0.0);
-    designBiquad(lrHp1_, FilterType::HighPass, 120.0, sr, 0.7071, 0.0);
-    designBiquad(lrHp2_, FilterType::HighPass, 120.0, sr, 0.7071, 0.0);
+    // 105Hz Linkwitz-Riley 4th-order Theater Subwoofer crossover
+    designBiquad(lrLp1_, FilterType::LowPass, 105.0, sr, 0.7071, 0.0);
+    designBiquad(lrLp2_, FilterType::LowPass, 105.0, sr, 0.7071, 0.0);
+    designBiquad(lrHp1_, FilterType::HighPass, 105.0, sr, 0.7071, 0.0);
+    designBiquad(lrHp2_, FilterType::HighPass, 105.0, sr, 0.7071, 0.0);
 
     // 3-Band Multiband Compressor LR4 crossovers (220 Hz & 3.2 kHz) + 3.2 kHz phase alignment
     designBiquad(mbLowLp1_, FilterType::LowPass, 220.0, sr, 0.7071, 0.0);
@@ -631,13 +647,13 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 r = r * (1.0 - smoothTubeBlend_) + dcR * smoothTubeBlend_;
             }
 
-            // 6. Dolby Atmos-Style 3D Spatial Stage & <120Hz Sub Separation (damped Haas reflections)
+            // 6. Dolby Atmos-Style 3D Spatial Stage & 3-Stem Theater Separation (<105Hz Sub / Vocal Mid / Stereo Instruments)
             if (activeParams_.spatialEnabled && channels > 1) {
                 double origL = l, origR = r;
                 clarityAirFilter_.processStereo(l, r);
                 mudCutFilter_.processStereo(l, r);
 
-                // Split <120Hz sub vs >120Hz stereo stage (LR4)
+                // Split <105Hz dedicated Theater LFE Sub vs >105Hz Vocal/Instrument Stage (LR4)
                 double subL = l, subR = r;
                 lrLp1_.processStereo(subL, subR);
                 lrLp2_.processStereo(subL, subR);
@@ -646,19 +662,28 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                 lrHp1_.processStereo(hiL, hiR);
                 lrHp2_.processStereo(hiL, hiR);
 
-                // Tight mono/centered sub-bass below 120Hz
+                // Independent Subwoofer LFE channel: lock mono center + subtle theater sub-punch separation
                 double subMono = 0.5 * (subL + subR);
-                subL = subL * (1.0 - subSepMix) + subMono * subSepMix;
-                subR = subR * (1.0 - subSepMix) + subMono * subSepMix;
+                double subLfeGain = 1.0 + 0.16 * subSepMix; // +1.3 dB detached LFE weight
+                subL = (subL * (1.0 - subSepMix) + subMono * subSepMix) * subLfeGain;
+                subR = (subR * (1.0 - subSepMix) + subMono * subSepMix) * subLfeGain;
 
-                // Mid/Side width + vocal center dialog focus above 120Hz
+                // Center Vocal Stem (Mid): clean 195Hz mud trim + crisp 2.25kHz & 5.4kHz vocal focus
                 double mid = 0.5 * (hiL + hiR);
-                if (std::abs(activeParams_.spatialDialog - 50.0f) > 1.0f) {
-                    mid = dialogMidFilter_.processLeft(mid) * dialogBoost;
-                } else {
-                    mid *= dialogBoost;
+                mid = dialogMudCut_.processLeft(mid);
+                mid = dialogMidFilter_.processLeft(mid);
+                mid = dialogAirFilter_.processLeft(mid) * dialogBoost;
+
+                // Wide Instrument Stem (Side): remove <165Hz bass smear, open vocal pocket at 2.05kHz, lift instrument sparkle
+                double sideRaw = 0.5 * (hiL - hiR);
+                if (subSepMix > 0.15) {
+                    double sideTight = sideHp_.processRight(sideRaw);
+                    sideRaw = sideRaw * (1.0 - subSepMix * 0.85) + sideTight * (subSepMix * 0.85);
                 }
-                double side = 0.5 * (hiL - hiR) * smoothSpatialWidth_;
+                sideRaw = sideVocalPocket_.processRight(sideRaw);
+                sideRaw = sideInstSparkle_.processRight(sideRaw);
+                double side = sideRaw * smoothSpatialWidth_;
+
                 double stageL = mid + side;
                 double stageR = mid - side;
 
@@ -896,6 +921,11 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     clarityAirFilter_.sanitizeState();
     mudCutFilter_.sanitizeState();
     dialogMidFilter_.sanitizeState();
+    dialogMudCut_.sanitizeState();
+    dialogAirFilter_.sanitizeState();
+    sideHp_.sanitizeState();
+    sideVocalPocket_.sanitizeState();
+    sideInstSparkle_.sanitizeState();
     haasLpL_.sanitizeState();
     haasLpR_.sanitizeState();
     haasHpL_.sanitizeState();

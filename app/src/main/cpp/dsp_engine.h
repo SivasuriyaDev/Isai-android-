@@ -224,17 +224,22 @@ private:
     Biquad64 bassHarmHp_;
     Biquad64 bassHarmLp_;
 
-    // Spatial clarity & vocal presence + damped Haas early-reflection filters
+    // Spatial clarity & 3-stem separation (Subwoofer / Center Vocal / Stereo Instruments)
     Biquad64 clarityAirFilter_;
     Biquad64 mudCutFilter_;
     Biquad64 dialogMidFilter_;
+    Biquad64 dialogMudCut_;
+    Biquad64 dialogAirFilter_;
+    Biquad64 sideHp_;
+    Biquad64 sideVocalPocket_;
+    Biquad64 sideInstSparkle_;
     Biquad64 haasLpL_, haasLpR_;
     Biquad64 haasHpL_, haasHpR_;
     Biquad64 adaptTargetFilter_;
     std::array<Biquad64, kNumEqBands> hearingLeftFilters_;
     std::array<Biquad64, kNumEqBands> hearingRightFilters_;
 
-    // Linkwitz-Riley 120Hz spatial split (two cascaded 2nd-order Butterworth LP/HP)
+    // Linkwitz-Riley 105Hz Theater Sub-Bass crossover (two cascaded 2nd-order Butterworth LP/HP)
     Biquad64 lrLp1_, lrLp2_;
     Biquad64 lrHp1_, lrHp2_;
 

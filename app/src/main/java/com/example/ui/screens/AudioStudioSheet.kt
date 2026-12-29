@@ -915,7 +915,7 @@ private fun SpatialAndReverbRack(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioRackCard(
-            title = "3D Atmos Soundstage & <120Hz Sub Split",
+            title = "3D Atmos & Theater Stem Separation",
             enabled = dspState.spatialEnabled,
             onToggle = { enabled -> onUpdate { it.copy(spatialEnabled = enabled) } }
         ) {
@@ -947,10 +947,10 @@ private fun SpatialAndReverbRack(
             DspSliderRow("Binaural Crossfeed", dspState.spatialCrossfeed, 0f..100f, "%") { v ->
                 onUpdate { it.copy(spatialCrossfeed = v) }
             }
-            DspSliderRow("Theater <120Hz Sub Split", dspState.theaterSubSeparation, 0f..100f, "%") { v ->
+            DspSliderRow("Theater <105Hz Sub Separation", dspState.theaterSubSeparation, 0f..100f, "%") { v ->
                 onUpdate { it.copy(theaterSubSeparation = v) }
             }
-            DspSliderRow("Vocal & Air Clarity", dspState.instrumentClarity, 0f..100f, "%") { v ->
+            DspSliderRow("Vocal & Instrument Separation", dspState.instrumentClarity, 0f..100f, "%") { v ->
                 onUpdate { it.copy(instrumentClarity = v) }
             }
         }
