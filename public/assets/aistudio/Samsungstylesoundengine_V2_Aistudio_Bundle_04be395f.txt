@@ -1,0 +1,1942 @@
+=== AI STUDIO INTEGRATION PROMPT (v2 DUAL-BACKEND: MEDIAPLAYER + MEDIA3 EXOPLAYER) ===
+Below is my complete, self-contained Samsung-style Android Sound Engine (v2, Kotlin) with dual-backend routing:
+- MediaPlayerBackend for local files (native hardware gapless + PCM SilenceDetector)
+- ExoPlayerBackend (Media3) for online MP3/AAC/FLAC/HLS/DASH streams (with custom HTTP headers & live skipSilenceEnabled)
+- Equal-power crossfade across local-to-local, stream-to-stream, or mixed tracks
+- SoundAlive / AudioFX DSP (5-band EQ presets, BassBoost, 3D Virtualizer, Smart Volume) + AudioFocus & Fine Volume
+
+Please create these exact files under `app/src/main/java/` in my Android project and integrate `SamsungStyleSoundEngine` into my music player ViewModel/Service without removing or simplifying any audio engine logic.
+
+Required dependencies in app/build.gradle.kts:
+implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+implementation("androidx.media3:media3-exoplayer:1.5.1")
+implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+implementation("androidx.media3:media3-datasource:1.5.1")
+
+Required permissions in AndroidManifest.xml:
+&lt;uses-permission android:name=&quot;android.permission.INTERNET&quot; /&gt;
+&lt;uses-permission android:name=&quot;android.permission.MODIFY_AUDIO_SETTINGS&quot; /&gt;
+
+========================================================================================
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/config/SoundEngineConfig.kt
+// ============================================================================
+
+package com.soundengine.config
+
+import android.net.Uri
+
+/**
+ * SoundAlive-compatible EQ presets modeled after Samsung Music's SoundAliveCompat.
+ */
+enum class SoundAlivePreset(val displayName: String, val bandOffsetsDb: FloatArray) {
+    NORMAL("Normal", floatArrayOf(0f, 0f, 0f, 0f, 0f)),
+    POP("Pop", floatArrayOf(-1.5f, 2.5f, 4.0f, 2.0f, -1.0f)),
+    ROCK("Rock", floatArrayOf(4.5f, 2.0f, -1.5f, 2.5f, 4.5f)),
+    JAZZ("Jazz", floatArrayOf(3.0f, 1.5f, -1.0f, 2.0f, 3.5f)),
+    CLASSIC("Classic", floatArrayOf(3.5f, 2.5f, -1.0f, 1.5f, 3.0f)),
+    USER("Custom", floatArrayOf(0f, 0f, 0f, 0f, 0f));
+
+    override fun toString(): String = displayName
+}
+
+/**
+ * Selects which underlying playback backend to use (mirroring Samsung Music's
+ * MediaPlayerImpl + ExoPlayerImpl dual-backend design).
+ */
+enum class PlaybackBackend {
+    /** Automatically uses ExoPlayer for HTTP/HTTPS/HLS streams and MediaPlayer for local files. */
+    AUTO,
+    /** Forces Android MediaPlayer (best for lightweight local playback + hardware gapless). */
+    MEDIA_PLAYER,
+    /** Forces Media3 ExoPlayer (best for streaming, HLS/DASH, and real-time skip silence). */
+    EXO_PLAYER
+}
+
+/**
+ * Represents an audio track playable by [com.soundengine.player.SamsungStyleSoundEngine].
+ */
+data class AudioTrackItem(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val uri: Uri,
+    val durationMs: Long = 0L,
+    val headers: Map<String, String> = emptyMap()
+) {
+    val isRemoteStream: Boolean
+        get() {
+            val scheme = uri.scheme?.lowercase() ?: ""
+            return scheme == "http" || scheme == "https" || scheme == "rtsp"
+        }
+}
+
+/**
+ * Complete Sound Engine configuration mirroring Samsung Music's audio settings.
+ */
+data class SoundEngineConfig(
+    val preferredBackend: PlaybackBackend = PlaybackBackend.AUTO,
+    val crossfadeSeconds: Int = 0,
+    val skipSilenceEnabled: Boolean = false,
+    val silenceThresholdDb: Float = -45f,
+    val playSpeed: Float = 1.0f,
+    val smartVolumeEnabled: Boolean = false,
+    val smartVolumeTargetGainMb: Int = 350,
+    val gaplessEnabled: Boolean = true,
+    val fadeOnPlayPauseMs: Long = 180L,
+    val eqEnabled: Boolean = false,
+    val preset: SoundAlivePreset = SoundAlivePreset.NORMAL,
+    val customBandLevelsMb: List&lt;Short&gt; = emptyList(),
+    val bassBoostStrength: Short = 0,       // 0..1000
+    val virtualizerStrength: Short = 0,     // 0..1000
+    val useSamsungSoundAliveIfAvailable: Boolean = true
+) {
+    fun validated(): SoundEngineConfig = copy(
+        crossfadeSeconds = crossfadeSeconds.coerceIn(0, 12),
+        silenceThresholdDb = silenceThresholdDb.coerceIn(-70f, -20f),
+        playSpeed = playSpeed.coerceIn(0.5f, 2.0f),
+        smartVolumeTargetGainMb = smartVolumeTargetGainMb.coerceIn(0, 1000),
+        fadeOnPlayPauseMs = fadeOnPlayPauseMs.coerceIn(0L, 1000L),
+        bassBoostStrength = bassBoostStrength.coerceIn(0, 1000),
+        virtualizerStrength = virtualizerStrength.coerceIn(0, 1000)
+    )
+}
+
+/**
+ * High-level playback state exposed as StateFlow.
+ */
+enum class PlaybackState {
+    IDLE,
+    PREPARING,
+    BUFFERING,
+    PLAYING,
+    PAUSED,
+    COMPLETED,
+    ERROR
+}
+
+/**
+ * Snapshot of current engine state for UI/ViewModel binding.
+ */
+data class SoundEngineSnapshot(
+    val state: PlaybackState = PlaybackState.IDLE,
+    val currentTrack: AudioTrackItem? = null,
+    val nextTrack: AudioTrackItem? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isBuffering: Boolean = false,
+    val audioSessionId: Int = 0,
+    val isCrossfading: Boolean = false,
+    val activePlaybackBackend: String = "None",
+    val activeDspBackend: String = "Standard Android AudioFX",
+    val errorMessage: String? = null
+)
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/player/AudioBackendPlayer.kt
+// ============================================================================
+
+package com.soundengine.player
+
+import com.soundengine.config.AudioTrackItem
+
+/**
+ * Unified backend contract so [SamsungStyleSoundEngine] can seamlessly run and crossfade
+ * between [MediaPlayerBackend] (local files) and [ExoPlayerBackend] (online/HLS streams),
+ * mirroring Samsung Music's MediaPlayerImpl + ExoPlayerImpl architecture.
+ */
+interface AudioBackendPlayer {
+    val backendName: String
+    val supportsNativeSkipSilence: Boolean
+
+    fun prepare(
+        track: AudioTrackItem,
+        onPrepared: (durationMs: Long, audioSessionId: Int) -> Unit,
+        onAudioSessionIdChanged: (audioSessionId: Int) -> Unit,
+        onBufferingChanged: (isBuffering: Boolean) -> Unit,
+        onCompletion: () -> Unit,
+        onError: (message: String) -> Unit
+    )
+
+    fun start()
+    fun pause()
+    fun stop()
+    fun seekTo(positionMs: Long)
+    fun setVolume(volume: Float)
+    fun setPlaySpeed(speed: Float)
+    fun setNativeSkipSilence(enabled: Boolean)
+
+    /** Links a secondary player for native hardware gapless (supported by MediaPlayerBackend). */
+    fun setNextGaplessBackend(next: AudioBackendPlayer?)
+
+    fun isPlaying(): Boolean
+    fun currentPositionMs(): Long
+    fun durationMs(): Long
+    fun audioSessionId(): Int
+    fun release()
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/player/MediaPlayerBackend.kt
+// ============================================================================
+
+package com.soundengine.player
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Build
+import com.soundengine.config.AudioTrackItem
+
+/**
+ * Local-first playback backend backed by [MediaPlayer] (mirrors Samsung Music's MediaPlayerImpl).
+ * Supports native hardware gapless playback via [MediaPlayer.setNextMediaPlayer].
+ */
+class MediaPlayerBackend(
+    private val context: Context,
+    private val audioAttributes: AudioAttributes
+) : AudioBackendPlayer {
+
+    override val backendName: String = "MediaPlayer (Local)"
+    override val supportsNativeSkipSilence: Boolean = false
+
+    internal var mediaPlayer: MediaPlayer? = null
+        private set
+
+    override fun prepare(
+        track: AudioTrackItem,
+        onPrepared: (durationMs: Long, audioSessionId: Int) -> Unit,
+        onAudioSessionIdChanged: (audioSessionId: Int) -> Unit,
+        onBufferingChanged: (isBuffering: Boolean) -> Unit,
+        onCompletion: () -> Unit,
+        onError: (message: String) -> Unit
+    ) {
+        release()
+        val mp = MediaPlayer()
+        mediaPlayer = mp
+
+        runCatching {
+            mp.setAudioAttributes(audioAttributes)
+            if (track.headers.isNotEmpty()) {
+                mp.setDataSource(context, track.uri, track.headers)
+            } else {
+                mp.setDataSource(context, track.uri)
+            }
+            mp.setOnPreparedListener { readyMp ->
+                val dur = readyMp.duration.toLong().coerceAtLeast(0L)
+                onPrepared(dur, readyMp.audioSessionId)
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> onBufferingChanged(true)
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> onBufferingChanged(false)
+                }
+                false
+            }
+            mp.setOnCompletionListener { onCompletion() }
+            mp.setOnErrorListener { _, what, extra ->
+                onError("MediaPlayer error (what=$what, extra=$extra)")
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure { err ->
+            onError("MediaPlayer prepare failed: ${err.message}")
+        }
+    }
+
+    override fun start() {
+        runCatching { mediaPlayer?.start() }
+    }
+
+    override fun pause() {
+        runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+    }
+
+    override fun stop() {
+        runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop() }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val mp = mediaPlayer ?: return
+        val dur = mp.duration.toLong().coerceAtLeast(0L)
+        val target = positionMs.coerceIn(0L, dur)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(target.toInt())
+            }
+        }
+    }
+
+    override fun setVolume(volume: Float) {
+        val v = volume.coerceIn(0f, 1f)
+        runCatching { mediaPlayer?.setVolume(v, v) }
+    }
+
+    override fun setPlaySpeed(speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val mp = mediaPlayer ?: return
+                val params = mp.playbackParams ?: PlaybackParams()
+                params.speed = speed.coerceIn(0.5f, 2.0f)
+                params.pitch = 1.0f
+                mp.playbackParams = params
+            }
+        }
+    }
+
+    override fun setNativeSkipSilence(enabled: Boolean) {
+        // Handled externally via SilenceDetector for MediaPlayerBackend
+    }
+
+    override fun setNextGaplessBackend(next: AudioBackendPlayer?) {
+        val nextMp = (next as? MediaPlayerBackend)?.mediaPlayer
+        runCatching { mediaPlayer?.setNextMediaPlayer(nextMp) }
+    }
+
+    override fun isPlaying(): Boolean = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
+
+    override fun currentPositionMs(): Long =
+        runCatching { mediaPlayer?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+
+    override fun durationMs(): Long =
+        runCatching { mediaPlayer?.duration?.toLong()?.coerceAtLeast(0L) ?: 0L }.getOrDefault(0L)
+
+    override fun audioSessionId(): Int =
+        runCatching { mediaPlayer?.audioSessionId ?: 0 }.getOrDefault(0)
+
+    override fun release() {
+        mediaPlayer?.let { mp ->
+            runCatching {
+                mp.setOnPreparedListener(null)
+                mp.setOnCompletionListener(null)
+                mp.setOnErrorListener(null)
+                mp.setOnInfoListener(null)
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        }
+        mediaPlayer = null
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/player/ExoPlayerBackend.kt
+// ============================================================================
+
+package com.soundengine.player
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.soundengine.config.AudioTrackItem
+
+/**
+ * Streaming & high-compatibility playback backend backed by Media3 [ExoPlayer]
+ * (mirrors Samsung Music's ExoPlayerImpl).
+ *
+ * Supports:
+ * - Online MP3 / AAC / FLAC / OGG / HLS (.m3u8) / DASH (.mpd) streams with custom HTTP headers
+ * - Built-in real-time `skipSilenceEnabled` audio processor (works live on streams)
+ * - Dynamic audioSessionId reporting for SoundAlive / AudioFX attachment
+ */
+@OptIn(UnstableApi::class)
+class ExoPlayerBackend(
+    private val context: Context
+) : AudioBackendPlayer {
+
+    override val backendName: String = "Media3 ExoPlayer (Stream)"
+    override val supportsNativeSkipSilence: Boolean = true
+
+    private var exoPlayer: ExoPlayer? = null
+    private var preparedDispatched: Boolean = false
+
+    override fun prepare(
+        track: AudioTrackItem,
+        onPrepared: (durationMs: Long, audioSessionId: Int) -> Unit,
+        onAudioSessionIdChanged: (audioSessionId: Int) -> Unit,
+        onBufferingChanged: (isBuffering: Boolean) -> Unit,
+        onCompletion: () -> Unit,
+        onError: (message: String) -> Unit
+    ) {
+        release()
+        preparedDispatched = false
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
+            .apply {
+                if (track.headers.isNotEmpty()) {
+                    setDefaultRequestProperties(track.headers)
+                }
+            }
+
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val player = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ false)
+            .build()
+
+        exoPlayer = player
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> onBufferingChanged(true)
+                    Player.STATE_READY -> {
+                        onBufferingChanged(false)
+                        if (!preparedDispatched) {
+                            preparedDispatched = true
+                            val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                                ?: track.durationMs
+                            onPrepared(dur, player.audioSessionId)
+                        }
+                    }
+                    Player.STATE_ENDED -> {
+                        onBufferingChanged(false)
+                        onCompletion()
+                    }
+                    Player.STATE_IDLE -> onBufferingChanged(false)
+                }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
+                    onAudioSessionIdChanged(audioSessionId)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                onBufferingChanged(false)
+                onError("ExoPlayer error (${error.errorCodeName}): ${error.message}")
+            }
+        })
+
+        player.playWhenReady = false
+        player.setMediaItem(MediaItem.fromUri(track.uri))
+        player.prepare()
+    }
+
+    override fun start() {
+        exoPlayer?.let {
+            it.playWhenReady = true
+            it.play()
+        }
+    }
+
+    override fun pause() {
+        exoPlayer?.let {
+            it.playWhenReady = false
+            it.pause()
+        }
+    }
+
+    override fun stop() {
+        exoPlayer?.stop()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val player = exoPlayer ?: return
+        val dur = durationMs()
+        val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        player.seekTo(target)
+    }
+
+    override fun setVolume(volume: Float) {
+        exoPlayer?.volume = volume.coerceIn(0f, 1f)
+    }
+
+    override fun setPlaySpeed(speed: Float) {
+        exoPlayer?.playbackParameters = PlaybackParameters(speed.coerceIn(0.5f, 2.0f), 1.0f)
+    }
+
+    override fun setNativeSkipSilence(enabled: Boolean) {
+        exoPlayer?.skipSilenceEnabled = enabled
+    }
+
+    override fun setNextGaplessBackend(next: AudioBackendPlayer?) {
+        // Crossfade / seamless promotion is orchestrated by SamsungStyleSoundEngine
+    }
+
+    override fun isPlaying(): Boolean = exoPlayer?.isPlaying == true
+
+    override fun currentPositionMs(): Long =
+        exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+
+    override fun durationMs(): Long {
+        val dur = exoPlayer?.duration ?: C.TIME_UNSET
+        return if (dur == C.TIME_UNSET || dur < 0L) 0L else dur
+    }
+
+    override fun audioSessionId(): Int {
+        val id = exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        return if (id == C.AUDIO_SESSION_ID_UNSET) 0 else id
+    }
+
+    override fun release() {
+        exoPlayer?.let { player ->
+            runCatching {
+                player.stop()
+                player.release()
+            }
+        }
+        exoPlayer = null
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/dsp/SilenceDetector.kt
+// ============================================================================
+
+package com.soundengine.dsp
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.ByteOrder
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * Detected leading and trailing silence boundaries in milliseconds.
+ */
+data class SilenceBounds(
+    val startAudioMs: Long,
+    val endAudioMs: Long,
+    val totalDurationMs: Long
+) {
+    val hasLeadingSilence: Boolean get() = startAudioMs > 150L
+    val hasTrailingSilence: Boolean get() = totalDurationMs > 0L && (totalDurationMs - endAudioMs) > 150L
+}
+
+/**
+ * Pure-Kotlin/Android recreation of Samsung Music's SemSilenceDetector (libsmsd.so).
+ *
+ * Scans the front and tail windows of an audio track using [MediaExtractor] + [MediaCodec]
+ * into 16-bit PCM, evaluates RMS energy in decibels ([shortToDb] / [dbToShort]),
+ * and returns exact trim timestamps so the engine can skip dead air between songs.
+ */
+class SilenceDetector(
+    private val scanWindowMs: Long = 15_000L,
+    private val frameWindowMs: Int = 20
+) {
+
+    /**
+     * Converts a 16-bit PCM amplitude (0..32767) to decibels relative to full scale (dBFS).
+     */
+    fun shortToDb(amplitude: Float): Float {
+        if (amplitude <= 1f) return -90.3f
+        return (20.0 * log10(amplitude / 32767.0)).toFloat()
+    }
+
+    /**
+     * Converts a dBFS threshold (e.g. -45 dB) to a 16-bit PCM linear amplitude threshold.
+     */
+    fun dbToShort(db: Float): Short {
+        val linear = (32767.0 * 10.0.pow(db / 20.0)).toInt()
+        return linear.coerceIn(0, Short.MAX_VALUE.toInt()).toShort()
+    }
+
+    /**
+     * Analyzes leading and trailing silence for a local audio [Uri].
+     * Runs safely on [Dispatchers.IO] and returns null if the stream cannot be decoded.
+     */
+    suspend fun detectSilenceBounds(
+        context: Context,
+        uri: Uri,
+        thresholdDb: Float = -45f
+    ): SilenceBounds? = withContext(Dispatchers.IO) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, uri, null)
+            val audioTrackIndex = findAudioTrack(extractor)
+            if (audioTrackIndex < 0) return@withContext null
+
+            extractor.selectTrack(audioTrackIndex)
+            val format = extractor.getTrackFormat(audioTrackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return@withContext null
+            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                0L
+            }
+            if (durationUs <= 0L) return@withContext null
+
+            val totalDurationMs = durationUs / 1000L
+            val thresholdAmp = dbToShort(thresholdDb).toFloat()
+
+            // 1. Scan leading window [0 .. scanWindowMs]
+            val startAudioMs = scanLeadingSilence(extractor, format, mime, thresholdAmp)
+
+            // 2. Scan trailing window [max(0, total - scanWindowMs) .. total]
+            val tailStartUs = ((totalDurationMs - scanWindowMs).coerceAtLeast(0L)) * 1000L
+            val endAudioMs = scanTrailingSilence(
+                extractor = extractor,
+                format = format,
+                mime = mime,
+                tailStartUs = tailStartUs,
+                totalDurationMs = totalDurationMs,
+                thresholdAmp = thresholdAmp
+            )
+
+            val safeStart = startAudioMs.coerceIn(0L, (totalDurationMs - 500L).coerceAtLeast(0L))
+            val safeEnd = endAudioMs.coerceIn(safeStart + 250L, totalDurationMs)
+
+            SilenceBounds(
+                startAudioMs = safeStart,
+                endAudioMs = safeEnd,
+                totalDurationMs = totalDurationMs
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun findAudioTrack(extractor: MediaExtractor): Int {
+        for (i in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)
+            if (mime != null && mime.startsWith("audio/")) return i
+        }
+        return -1
+    }
+
+    private fun scanLeadingSilence(
+        extractor: MediaExtractor,
+        format: MediaFormat,
+        mime: String,
+        thresholdAmp: Float
+    ): Long {
+        extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        val codec = MediaCodec.createDecoderByType(mime)
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            val maxScanUs = scanWindowMs * 1000L
+
+            while (true) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inputBuf = codec.getInputBuffer(inIdx)
+                        if (inputBuf != null) {
+                            val sampleSize = extractor.readSampleData(inputBuf, 0)
+                            val sampleTimeUs = extractor.sampleTime
+                            if (sampleSize < 0 || sampleTimeUs > maxScanUs) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, sampleTimeUs, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000L)
+                if (outIdx >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        val rms = computeRms16Bit(outBuf, bufferInfo.offset, bufferInfo.size)
+                        if (rms >= thresholdAmp) {
+                            codec.releaseOutputBuffer(outIdx, false)
+                            return (bufferInfo.presentationTimeUs / 1000L).coerceAtLeast(0L)
+                        }
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
+                    break
+                }
+            }
+            return 0L
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+        }
+    }
+
+    private fun scanTrailingSilence(
+        extractor: MediaExtractor,
+        format: MediaFormat,
+        mime: String,
+        tailStartUs: Long,
+        totalDurationMs: Long,
+        thresholdAmp: Float
+    ): Long {
+        extractor.seekTo(tailStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val codec = MediaCodec.createDecoderByType(mime)
+        var lastAudibleMs = totalDurationMs
+        var sawAudible = false
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+
+            while (true) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inputBuf = codec.getInputBuffer(inIdx)
+                        if (inputBuf != null) {
+                            val sampleSize = extractor.readSampleData(inputBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000L)
+                if (outIdx >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        val rms = computeRms16Bit(outBuf, bufferInfo.offset, bufferInfo.size)
+                        if (rms >= thresholdAmp) {
+                            sawAudible = true
+                            lastAudibleMs = (bufferInfo.presentationTimeUs / 1000L) + frameWindowMs
+                        }
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
+                    break
+                }
+            }
+            return if (sawAudible) lastAudibleMs.coerceAtMost(totalDurationMs) else totalDurationMs
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+        }
+    }
+
+    private fun computeRms16Bit(buffer: java.nio.ByteBuffer, offset: Int, size: Int): Float {
+        val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        dup.position(offset)
+        dup.limit(offset + size)
+        val sampleCount = size / 2
+        if (sampleCount <= 0) return 0f
+
+        var sumSquares = 0.0
+        for (i in 0 until sampleCount) {
+            val s = dup.short.toDouble()
+            sumSquares += s * s
+        }
+        return sqrt(sumSquares / sampleCount).toFloat()
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/dsp/SoundAliveController.kt
+// ============================================================================
+
+package com.soundengine.dsp
+
+import android.content.Context
+import android.content.Intent
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
+import android.util.Log
+import com.soundengine.config.SoundAlivePreset
+import com.soundengine.config.SoundEngineConfig
+
+/**
+ * Metadata for an individual equalizer band to build EQ sliders in UI.
+ */
+data class EqBandInfo(
+    val index: Short,
+    val centerFreqHz: Int,
+    val minLevelMb: Short,
+    val maxLevelMb: Short,
+    val currentLevelMb: Short
+)
+
+/**
+ * Recreation of Samsung Music's SoundAliveCompat + AudioFX pipeline.
+ *
+ * - On Samsung One UI devices, optionally broadcasts audio session control to
+ *   Samsung's system SoundAlive (`com.sec.android.app.soundalive`) and checks
+ *   for `android.media.audiofx.SemSoundAlive` availability.
+ * - On all Android devices (including Samsung when using in-app DSP), attaches a
+ *   complete, low-latency AudioFX chain:
+ *   1. Multi-band [Equalizer] (Normal, Pop, Rock, Jazz, Classic, Custom)
+ *   2. [BassBoost]
+ *   3. [Virtualizer] (3D Soundstage effect)
+ *   4. [LoudnessEnhancer] (Smart Volume / gentle loudness normalization)
+ */
+class SoundAliveController(private val context: Context) {
+
+    companion object {
+        private const val TAG = "SoundAliveController"
+        private const val SAMSUNG_SOUNDALIVE_PKG = "com.sec.android.app.soundalive"
+    }
+
+    private var currentSessionId: Int = 0
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var semSoundAliveInstance: Any? = null
+
+    var activeBackendName: String = "Standard Android AudioFX"
+        private set
+
+    /**
+     * Checks whether Samsung's proprietary SemSoundAlive class exists on this ROM.
+     */
+    fun isSamsungSoundAliveAvailable(): Boolean {
+        return runCatching {
+            Class.forName("android.media.audiofx.SemSoundAlive")
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Opens the system Equalizer / Samsung SoundAlive screen if available on the device.
+     * Returns true if an activity was launched.
+     */
+    fun openSystemSoundAliveUi(audioSessionId: Int): Boolean {
+        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Attaches the DSP chain to a new MediaPlayer/ExoPlayer [audioSessionId].
+     * Safely releases previous session effects first.
+     */
+    fun attachToSession(audioSessionId: Int, config: SoundEngineConfig) {
+        if (audioSessionId == 0) return
+        if (audioSessionId == currentSessionId && equalizer != null) {
+            applyConfig(config)
+            return
+        }
+
+        release()
+        currentSessionId = audioSessionId
+
+        // Notify system audio effect manager (required for Samsung Dolby Atmos & SoundAlive integration)
+        broadcastAudioSessionControl(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, audioSessionId)
+
+        // Probe Samsung SemSoundAlive if requested
+        if (config.useSamsungSoundAliveIfAvailable && isSamsungSoundAliveAvailable()) {
+            tryAttachSemSoundAlive(audioSessionId)
+        }
+
+        // Attach standard AudioFX chain (works reliably on every Android device including One UI)
+        runCatching {
+            equalizer = Equalizer(0, audioSessionId)
+        }.onFailure { Log.w(TAG, "Equalizer init failed: ${it.message}") }
+
+        runCatching {
+            bassBoost = BassBoost(0, audioSessionId)
+        }.onFailure { Log.w(TAG, "BassBoost init failed: ${it.message}") }
+
+        runCatching {
+            virtualizer = Virtualizer(0, audioSessionId)
+        }.onFailure { Log.w(TAG, "Virtualizer init failed: ${it.message}") }
+
+        runCatching {
+            loudnessEnhancer = LoudnessEnhancer(audioSessionId)
+        }.onFailure { Log.w(TAG, "LoudnessEnhancer init failed: ${it.message}") }
+
+        activeBackendName = if (semSoundAliveInstance != null) {
+            "Samsung SemSoundAlive + AudioFX"
+        } else {
+            "Standard Android AudioFX"
+        }
+
+        applyConfig(config)
+    }
+
+    /**
+     * Applies preset, custom bands, BassBoost, Virtualizer, and Smart Volume settings in real time.
+     */
+    fun applyConfig(config: SoundEngineConfig) {
+        val valid = config.validated()
+
+        // 1. Equalizer
+        equalizer?.let { eq ->
+            runCatching {
+                eq.enabled = valid.eqEnabled
+                if (valid.eqEnabled) {
+                    val numBands = eq.numberOfBands.toInt()
+                    val range = eq.bandLevelRange
+                    val minMb = range[0]
+                    val maxMb = range[1]
+
+                    if (valid.preset == SoundAlivePreset.USER && valid.customBandLevelsMb.isNotEmpty()) {
+                        for (band in 0 until numBands) {
+                            val level = valid.customBandLevelsMb.getOrElse(band) { 0 }
+                                .coerceIn(minMb, maxMb)
+                            eq.setBandLevel(band.toShort(), level)
+                        }
+                    } else {
+                        val offsets = valid.preset.bandOffsetsDb
+                        for (band in 0 until numBands) {
+                            val mappedIdx = ((band.toFloat() / numBands) * offsets.size)
+                                .toInt()
+                                .coerceIn(0, offsets.lastIndex)
+                            val targetMb = (offsets[mappedIdx] * 100f).toInt()
+                                .coerceIn(minMb.toInt(), maxMb.toInt())
+                                .toShort()
+                            eq.setBandLevel(band.toShort(), targetMb)
+                        }
+                    }
+                }
+            }.onFailure { Log.w(TAG, "EQ apply error: ${it.message}") }
+        }
+
+        // 2. BassBoost
+        bassBoost?.let { bb ->
+            runCatching {
+                val enableBass = valid.eqEnabled && valid.bassBoostStrength > 0
+                bb.enabled = enableBass
+                if (enableBass && bb.strengthSupported) {
+                    bb.setStrength(valid.bassBoostStrength)
+                }
+            }.onFailure { Log.w(TAG, "BassBoost apply error: ${it.message}") }
+        }
+
+        // 3. 3D Virtualizer
+        virtualizer?.let { virt ->
+            runCatching {
+                val enableVirt = valid.eqEnabled && valid.virtualizerStrength > 0
+                virt.enabled = enableVirt
+                if (enableVirt && virt.strengthSupported) {
+                    virt.setStrength(valid.virtualizerStrength)
+                }
+            }.onFailure { Log.w(TAG, "Virtualizer apply error: ${it.message}") }
+        }
+
+        // 4. Smart Volume (LoudnessEnhancer)
+        loudnessEnhancer?.let { le ->
+            runCatching {
+                le.enabled = valid.smartVolumeEnabled
+                if (valid.smartVolumeEnabled) {
+                    le.setTargetGain(valid.smartVolumeTargetGainMb)
+                }
+            }.onFailure { Log.w(TAG, "SmartVolume apply error: ${it.message}") }
+        }
+    }
+
+    /**
+     * Returns equalizer band frequencies and current millibel levels for UI binding.
+     */
+    fun getBandInfoList(): List<EqBandInfo> {
+        val eq = equalizer ?: return emptyList()
+        return runCatching {
+            val range = eq.bandLevelRange
+            (0 until eq.numberOfBands.toInt()).map { idx ->
+                val band = idx.toShort()
+                EqBandInfo(
+                    index = band,
+                    centerFreqHz = eq.getCenterFreq(band) / 1000,
+                    minLevelMb = range[0],
+                    maxLevelMb = range[1],
+                    currentLevelMb = eq.getBandLevel(band)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Releases all active audio effects and closes the system audio effect session.
+     */
+    fun release() {
+        if (currentSessionId != 0) {
+            broadcastAudioSessionControl(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION, currentSessionId)
+        }
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        releaseSemSoundAlive()
+
+        equalizer = null
+        bassBoost = null
+        virtualizer = null
+        loudnessEnhancer = null
+        currentSessionId = 0
+    }
+
+    private fun tryAttachSemSoundAlive(audioSessionId: Int) {
+        runCatching {
+            val clazz = Class.forName("android.media.audiofx.SemSoundAlive")
+            val ctor = clazz.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            semSoundAliveInstance = ctor.newInstance(0, audioSessionId)
+        }.onFailure {
+            semSoundAliveInstance = null
+        }
+    }
+
+    private fun releaseSemSoundAlive() {
+        semSoundAliveInstance?.let { instance ->
+            runCatching {
+                instance.javaClass.getMethod("release").invoke(instance)
+            }
+        }
+        semSoundAliveInstance = null
+    }
+
+    private fun broadcastAudioSessionControl(action: String, sessionId: Int) {
+        val intent = Intent(action).apply {
+            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        }
+        context.sendBroadcast(intent)
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/audio/AudioFocusController.kt
+// ============================================================================
+
+package com.soundengine.audio
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+
+/**
+ * Callbacks invoked when system audio focus or output routing changes.
+ */
+interface AudioFocusCallback {
+    fun onPlayByAudioFocus()
+    fun onPauseByAudioFocus(permanent: Boolean)
+    fun onDuckVolume(ducked: Boolean)
+    fun onBecomingNoisy()
+}
+
+/**
+ * Recreation of Samsung Music's AudioFocus manager + AudioManagerCompat.
+ *
+ * Handles:
+ * - Standard Android AudioFocus (API 26+ [AudioFocusRequest] with legacy fallback)
+ * - Transient ducking & automatic resume after notifications/calls (`playByAudioFocus` / `pauseByAudioFocus`)
+ * - Headphone / Bluetooth disconnect (`ACTION_AUDIO_BECOMING_NOISY`)
+ * - Samsung Fine Volume (0..150 steps via reflection when available, falling back cleanly to system volume)
+ */
+class AudioFocusController(
+    private val context: Context,
+    private val callback: AudioFocusCallback
+) {
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+    private var resumeOnFocusGain: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
+
+    val musicAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                callback.onBecomingNoisy()
+            }
+        }
+    }
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                callback.onDuckVolume(false)
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    callback.onPlayByAudioFocus()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                callback.onDuckVolume(true)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                resumeOnFocusGain = true
+                callback.onPauseByAudioFocus(permanent = false)
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                resumeOnFocusGain = false
+                callback.onPauseByAudioFocus(permanent = true)
+            }
+        }
+    }
+
+    /**
+     * Requests exclusive music playback focus and registers the becoming-noisy receiver.
+     */
+    fun requestFocus(): Boolean {
+        if (hasAudioFocus) return true
+
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(musicAudioAttributes)
+                .setAcceptsDelayedFocusGain(true)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+            focusRequest = req
+            audioManager.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+
+        hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        if (hasAudioFocus) {
+            registerNoisyReceiver()
+        }
+        return hasAudioFocus
+    }
+
+    /**
+     * Abandons audio focus and unregisters the noisy receiver.
+     */
+    fun abandonFocus() {
+        unregisterNoisyReceiver()
+        if (!hasAudioFocus) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(focusChangeListener)
+        }
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+    }
+
+    /**
+     * Gets Samsung's 0..150 fine media volume if supported on One UI,
+     * otherwise maps standard Android media volume into the 0..150 scale.
+     */
+    fun getFineMediaVolume(): Int {
+        val samsungFine = runCatching {
+            val method = audioManager.javaClass.getMethod(
+                "semGetFineVolume",
+                Int::class.javaPrimitiveType
+            )
+            (method.invoke(audioManager, AudioManager.STREAM_MUSIC) as? Int)
+        }.getOrNull()
+
+        if (samsungFine != null && samsungFine in 0..150) return samsungFine
+
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return ((current.toFloat() / max) * 150f).toInt().coerceIn(0, 150)
+    }
+
+    /**
+     * Sets Samsung's 0..150 fine media volume on One UI, or falls back to standard volume steps.
+     */
+    fun setFineMediaVolume(level0To150: Int, flags: Int = 0) {
+        val clamped = level0To150.coerceIn(0, 150)
+        val appliedSamsung = runCatching {
+            val method = audioManager.javaClass.getMethod(
+                "semSetFineVolume",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            method.invoke(audioManager, AudioManager.STREAM_MUSIC, clamped, flags)
+            true
+        }.getOrDefault(false)
+
+        if (!appliedSamsung) {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val stdVol = ((clamped / 150f) * max).toInt().coerceIn(0, max)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, stdVol, flags)
+        }
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(noisyReceiver, filter)
+        }
+        noisyReceiverRegistered = true
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        runCatching { context.unregisterReceiver(noisyReceiver) }
+        noisyReceiverRegistered = false
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/audio/CrossfadeFadeController.kt
+// ============================================================================
+
+package com.soundengine.audio
+
+import com.soundengine.player.AudioBackendPlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Smooth volume ramp & equal-power crossfade controller.
+ *
+ * Works across any [AudioBackendPlayer] combination (MediaPlayer <-> MediaPlayer,
+ * ExoPlayer <-> ExoPlayer, or Local <-> Online Stream).
+ */
+class CrossfadeFadeController(
+    private val scope: CoroutineScope
+) {
+    private var fadeJob: Job? = null
+    private var crossfadeJob: Job? = null
+
+    /**
+     * Smoothly ramps [player] volume from [fromVol] to [toVol] over [durationMs].
+     */
+    fun fadeVolume(
+        player: AudioBackendPlayer,
+        fromVol: Float,
+        toVol: Float,
+        durationMs: Long,
+        onComplete: (() -> Unit)? = null
+    ) {
+        fadeJob?.cancel()
+        if (durationMs <= 0L) {
+            player.setVolume(toVol)
+            onComplete?.invoke()
+            return
+        }
+
+        fadeJob = scope.launch {
+            val steps = (durationMs / 16L).toInt().coerceAtLeast(1)
+            val stepDelay = durationMs / steps
+            for (i in 0..steps) {
+                if (!isActive) return@launch
+                val t = i.toFloat() / steps.toFloat()
+                val vol = (fromVol + (toVol - fromVol) * t).coerceIn(0f, 1f)
+                player.setVolume(vol)
+                if (i < steps) delay(stepDelay)
+            }
+            onComplete?.invoke()
+        }
+    }
+
+    /**
+     * Performs an equal-power crossfade from [outgoing] to [incoming] over [durationMs].
+     *
+     * Outgoing follows `cos(t * pi/2)` and incoming follows `sin(t * pi/2)`,
+     * scaled by [masterGainProvider] (e.g., 1.0f normally or 0.22f when ducked).
+     */
+    fun startCrossfade(
+        outgoing: AudioBackendPlayer,
+        incoming: AudioBackendPlayer,
+        durationMs: Long,
+        masterGainProvider: () -> Float,
+        onComplete: () -> Unit
+    ) {
+        crossfadeJob?.cancel()
+        fadeJob?.cancel()
+
+        val safeDuration = durationMs.coerceAtLeast(200L)
+        crossfadeJob = scope.launch {
+            val steps = (safeDuration / 20L).toInt().coerceAtLeast(1)
+            val stepDelay = safeDuration / steps
+            val halfPi = Math.PI / 2.0
+
+            for (i in 0..steps) {
+                if (!isActive) return@launch
+                val t = i.toFloat() / steps.toFloat()
+                val gain = masterGainProvider().coerceIn(0f, 1f)
+                val outVol = (cos(t * halfPi).toFloat() * gain).coerceIn(0f, 1f)
+                val inVol = (sin(t * halfPi).toFloat() * gain).coerceIn(0f, 1f)
+
+                outgoing.setVolume(outVol)
+                incoming.setVolume(inVol)
+
+                if (i < steps) delay(stepDelay)
+            }
+            outgoing.setVolume(0f)
+            incoming.setVolume(masterGainProvider().coerceIn(0f, 1f))
+            onComplete()
+        }
+    }
+
+    fun cancelAll() {
+        fadeJob?.cancel()
+        crossfadeJob?.cancel()
+        fadeJob = null
+        crossfadeJob = null
+    }
+}
+
+
+// ============================================================================
+// FILE: app/src/main/java/com/soundengine/player/SamsungStyleSoundEngine.kt
+// ============================================================================
+
+package com.soundengine.player
+
+import android.content.Context
+import com.soundengine.audio.AudioFocusCallback
+import com.soundengine.audio.AudioFocusController
+import com.soundengine.audio.CrossfadeFadeController
+import com.soundengine.config.AudioTrackItem
+import com.soundengine.config.PlaybackBackend
+import com.soundengine.config.PlaybackState
+import com.soundengine.config.SoundEngineConfig
+import com.soundengine.config.SoundEngineSnapshot
+import com.soundengine.dsp.EqBandInfo
+import com.soundengine.dsp.SilenceBounds
+import com.soundengine.dsp.SilenceDetector
+import com.soundengine.dsp.SoundAliveController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Callback for queue advancement when the active track finishes or crossfades into the next track.
+ */
+interface SoundEngineListener {
+    fun onTrackTransitioned(newCurrentTrack: AudioTrackItem)
+    fun onPlaybackCompleted()
+    fun onError(message: String)
+}
+
+/**
+ * SamsungStyleSoundEngine (v2 — Dual Backend: MediaPlayer + Media3 ExoPlayer):
+ * A clean, self-contained Android audio engine recreated from Samsung Music's architecture.
+ *
+ * Core features:
+ * - **Dual-Backend Routing**: Auto-selects [MediaPlayerBackend] for local files (native gapless)
+ *   and [ExoPlayerBackend] for online MP3/HLS/DASH streams (or force either via [PlaybackBackend]).
+ * - **Equal-Power Crossfade** (1..12s) across local-to-local, stream-to-stream, or mixed transitions.
+ * - **Skip Silence**: Uses Media3 ExoPlayer's real-time audio processor for streams, and
+ *   [SilenceDetector] PCM RMS scanning for local MediaPlayer files.
+ * - **Play Speed** (0.5x..2.0x) with pitch preservation.
+ * - **SoundAlive / AudioFX DSP** (5-band EQ presets, BassBoost, 3D Virtualizer, Smart Volume).
+ * - **Audio Focus**, transient ducking, becoming-noisy auto-pause, and Samsung Fine Volume.
+ */
+class SamsungStyleSoundEngine(
+    context: Context,
+    initialConfig: SoundEngineConfig = SoundEngineConfig(),
+    private val listener: SoundEngineListener? = null
+) : AudioFocusCallback {
+
+    private val appContext = context.applicationContext
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val focusController = AudioFocusController(appContext, this)
+    private val fadeController = CrossfadeFadeController(engineScope)
+    private val soundAliveController = SoundAliveController(appContext)
+    private val silenceDetector = SilenceDetector()
+
+    private val _config = MutableStateFlow(initialConfig.validated())
+    val config: StateFlow&lt;SoundEngineConfig&gt; = _config.asStateFlow()
+
+    private val _snapshot = MutableStateFlow(SoundEngineSnapshot())
+    val snapshot: StateFlow&lt;SoundEngineSnapshot&gt; = _snapshot.asStateFlow()
+
+    private var currentPlayer: AudioBackendPlayer? = null
+    private var nextPlayer: AudioBackendPlayer? = null
+    private var currentTrack: AudioTrackItem? = null
+    private var nextTrack: AudioTrackItem? = null
+
+    private var currentSilenceBounds: SilenceBounds? = null
+    private var nextSilenceBounds: SilenceBounds? = null
+    private var isCrossfading: Boolean = false
+    private var isDucked: Boolean = false
+    private var isNextPrepared: Boolean = false
+
+    private var monitorJob: Job? = null
+    private var silenceScanJob: Job? = null
+    private var nextSilenceScanJob: Job? = null
+
+    private fun masterGain(): Float = if (isDucked) 0.22f else 1.0f
+
+    /**
+     * Loads and optionally starts playing [track].
+     */
+    fun playTrack(track: AudioTrackItem, autoPlay: Boolean = true) {
+        fadeController.cancelAll()
+        stopMonitor()
+        silenceScanJob?.cancel()
+        nextSilenceScanJob?.cancel()
+        releaseNextPlayer()
+        releaseCurrentPlayer()
+
+        isCrossfading = false
+        currentTrack = track
+        currentSilenceBounds = null
+
+        val backend = createBackendFor(track)
+        currentPlayer = backend
+
+        _snapshot.update {
+            it.copy(
+                state = PlaybackState.PREPARING,
+                currentTrack = track,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                isBuffering = track.isRemoteStream,
+                isCrossfading = false,
+                activePlaybackBackend = backend.backendName,
+                errorMessage = null
+            )
+        }
+
+        backend.prepare(
+            track = track,
+            onPrepared = { durationMs, sessionId ->
+                val cfg = _config.value
+                backend.setPlaySpeed(cfg.playSpeed)
+                if (backend.supportsNativeSkipSilence) {
+                    backend.setNativeSkipSilence(cfg.skipSilenceEnabled)
+                }
+                if (sessionId > 0) {
+                    soundAliveController.attachToSession(sessionId, cfg)
+                }
+
+                _snapshot.update {
+                    it.copy(
+                        durationMs = durationMs,
+                        isBuffering = false,
+                        audioSessionId = sessionId,
+                        activeDspBackend = soundAliveController.activeBackendName
+                    )
+                }
+
+                if (cfg.skipSilenceEnabled && !backend.supportsNativeSkipSilence && !track.isRemoteStream) {
+                    scanCurrentTrackSilence(track, backend)
+                }
+
+                if (autoPlay) {
+                    startPlaybackInternal(backend, fadeIn = true)
+                } else {
+                    _snapshot.update { it.copy(state = PlaybackState.PAUSED) }
+                }
+
+                nextTrack?.let { prepareNextTrack(it) }
+            },
+            onAudioSessionIdChanged = { newSessionId ->
+                if (backend === currentPlayer && newSessionId > 0) {
+                    soundAliveController.attachToSession(newSessionId, _config.value)
+                    _snapshot.update {
+                        it.copy(
+                            audioSessionId = newSessionId,
+                            activeDspBackend = soundAliveController.activeBackendName
+                        )
+                    }
+                }
+            },
+            onBufferingChanged = { buffering ->
+                if (backend === currentPlayer) {
+                    _snapshot.update { snap ->
+                        val nextState = when {
+                            buffering && snap.state == PlaybackState.PLAYING -> PlaybackState.BUFFERING
+                            !buffering && snap.state == PlaybackState.BUFFERING -> PlaybackState.PLAYING
+                            else -> snap.state
+                        }
+                        snap.copy(isBuffering = buffering, state = nextState)
+                    }
+                }
+            },
+            onCompletion = {
+                if (backend === currentPlayer) handlePrimaryCompletion()
+            },
+            onError = { message ->
+                if (backend === currentPlayer) handleEngineError(message)
+            }
+        )
+    }
+
+    /**
+     * Preloads [track] into the secondary backend for Gapless or Crossfade transition.
+     */
+    fun prepareNextTrack(track: AudioTrackItem?) {
+        nextSilenceScanJob?.cancel()
+        releaseNextPlayer()
+        nextTrack = track
+        nextSilenceBounds = null
+        isNextPrepared = false
+
+        _snapshot.update { it.copy(nextTrack = track) }
+        if (track == null) return
+
+        val backend = createBackendFor(track)
+        nextPlayer = backend
+
+        backend.prepare(
+            track = track,
+            onPrepared = { _, _ ->
+                if (backend !== nextPlayer) return@prepare
+                isNextPrepared = true
+                val cfg = _config.value
+                backend.setPlaySpeed(cfg.playSpeed)
+                if (backend.supportsNativeSkipSilence) {
+                    backend.setNativeSkipSilence(cfg.skipSilenceEnabled)
+                }
+
+                // Native hardware gapless when both primary & next are MediaPlayer and crossfade == 0
+                if (cfg.crossfadeSeconds == 0 && cfg.gaplessEnabled && !cfg.skipSilenceEnabled) {
+                    currentPlayer?.setNextGaplessBackend(backend)
+                }
+
+                if (cfg.skipSilenceEnabled && !backend.supportsNativeSkipSilence && !track.isRemoteStream) {
+                    nextSilenceScanJob = engineScope.launch {
+                        nextSilenceBounds = silenceDetector.detectSilenceBounds(
+                            appContext,
+                            track.uri,
+                            cfg.silenceThresholdDb
+                        )
+                    }
+                }
+            },
+            onAudioSessionIdChanged = { /* Attached upon promotion */ },
+            onBufferingChanged = { /* Pre-buffering silently */ },
+            onCompletion = {
+                if (backend === currentPlayer) handlePrimaryCompletion()
+            },
+            onError = {
+                if (backend === nextPlayer) releaseNextPlayer()
+            }
+        )
+    }
+
+    fun play() {
+        val player = currentPlayer ?: return
+        if (player.isPlaying()) return
+        startPlaybackInternal(player, fadeIn = true)
+    }
+
+    fun pause() {
+        val player = currentPlayer ?: return
+        if (!player.isPlaying()) return
+        val fadeMs = _config.value.fadeOnPlayPauseMs
+        fadeController.fadeVolume(player, masterGain(), 0f, fadeMs) {
+            player.pause()
+            stopMonitor()
+            _snapshot.update { it.copy(state = PlaybackState.PAUSED) }
+        }
+    }
+
+    fun togglePlayPause() {
+        val st = _snapshot.value.state
+        if (st == PlaybackState.PLAYING || st == PlaybackState.BUFFERING) pause() else play()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = currentPlayer ?: return
+        player.seekTo(positionMs)
+        _snapshot.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+    }
+
+    /**
+     * Updates any sound engine setting live (Backend preference, Crossfade, Skip Silence,
+     * Play Speed, EQ, BassBoost, Virtualizer, Smart Volume).
+     */
+    fun updateConfig(transform: (SoundEngineConfig) -> SoundEngineConfig) {
+        val updated = transform(_config.value).validated()
+        val previous = _config.value
+        _config.value = updated
+
+        if (updated.playSpeed != previous.playSpeed) {
+            currentPlayer?.setPlaySpeed(updated.playSpeed)
+            nextPlayer?.setPlaySpeed(updated.playSpeed)
+        }
+
+        soundAliveController.applyConfig(updated)
+
+        if (updated.skipSilenceEnabled != previous.skipSilenceEnabled) {
+            currentPlayer?.let { cur ->
+                if (cur.supportsNativeSkipSilence) {
+                    cur.setNativeSkipSilence(updated.skipSilenceEnabled)
+                } else if (updated.skipSilenceEnabled) {
+                    val track = currentTrack
+                    if (track != null && !track.isRemoteStream) {
+                        scanCurrentTrackSilence(track, cur)
+                    }
+                }
+            }
+            nextPlayer?.let { nxt ->
+                if (nxt.supportsNativeSkipSilence) {
+                    nxt.setNativeSkipSilence(updated.skipSilenceEnabled)
+                }
+            }
+        }
+
+        if (updated.crossfadeSeconds != previous.crossfadeSeconds ||
+            updated.gaplessEnabled != previous.gaplessEnabled ||
+            updated.skipSilenceEnabled != previous.skipSilenceEnabled
+        ) {
+            val cur = currentPlayer
+            val nxt = nextPlayer
+            if (cur != null && nxt != null && isNextPrepared) {
+                val useNativeGapless =
+                    updated.crossfadeSeconds == 0 && updated.gaplessEnabled && !updated.skipSilenceEnabled
+                cur.setNextGaplessBackend(if (useNativeGapless) nxt else null)
+            }
+        }
+    }
+
+    fun getEqualizerBands(): List&lt;EqBandInfo&gt; = soundAliveController.getBandInfoList()
+
+    fun openSystemSoundAlive(): Boolean {
+        val sessionId = currentPlayer?.audioSessionId() ?: return false
+        if (sessionId == 0) return false
+        return soundAliveController.openSystemSoundAliveUi(sessionId)
+    }
+
+    fun getFineVolume(): Int = focusController.getFineMediaVolume()
+
+    fun setFineVolume(level0To150: Int) = focusController.setFineMediaVolume(level0To150)
+
+    fun release() {
+        fadeController.cancelAll()
+        stopMonitor()
+        silenceScanJob?.cancel()
+        nextSilenceScanJob?.cancel()
+        releaseNextPlayer()
+        releaseCurrentPlayer()
+        soundAliveController.release()
+        focusController.abandonFocus()
+        engineScope.cancel()
+        _snapshot.value = SoundEngineSnapshot(state = PlaybackState.IDLE)
+    }
+
+    // --- AudioFocusCallback ---
+
+    override fun onPlayByAudioFocus() {
+        play()
+    }
+
+    override fun onPauseByAudioFocus(permanent: Boolean) {
+        val player = currentPlayer ?: return
+        if (player.isPlaying()) {
+            player.pause()
+            stopMonitor()
+            _snapshot.update { it.copy(state = PlaybackState.PAUSED) }
+        }
+        if (permanent) focusController.abandonFocus()
+    }
+
+    override fun onDuckVolume(ducked: Boolean) {
+        isDucked = ducked
+        val player = currentPlayer ?: return
+        if (!isCrossfading) {
+            fadeController.fadeVolume(
+                player = player,
+                fromVol = if (ducked) 1.0f else 0.22f,
+                toVol = masterGain(),
+                durationMs = 150L
+            )
+        }
+    }
+
+    override fun onBecomingNoisy() {
+        pause()
+    }
+
+    // --- Internal Helpers ---
+
+    private fun createBackendFor(track: AudioTrackItem): AudioBackendPlayer {
+        val useExo = when (_config.value.preferredBackend) {
+            PlaybackBackend.EXO_PLAYER -> true
+            PlaybackBackend.MEDIA_PLAYER -> false
+            PlaybackBackend.AUTO -> track.isRemoteStream
+        }
+        return if (useExo) {
+            ExoPlayerBackend(appContext)
+        } else {
+            MediaPlayerBackend(appContext, focusController.musicAudioAttributes)
+        }
+    }
+
+    private fun startPlaybackInternal(player: AudioBackendPlayer, fadeIn: Boolean) {
+        if (!focusController.requestFocus()) {
+            handleEngineError("Audio focus request was denied.")
+            return
+        }
+        val targetGain = masterGain()
+        val fadeMs = if (fadeIn) _config.value.fadeOnPlayPauseMs else 0L
+
+        if (fadeMs > 0L) player.setVolume(0f) else player.setVolume(targetGain)
+        player.start()
+        if (fadeMs > 0L) {
+            fadeController.fadeVolume(player, 0f, targetGain, fadeMs)
+        }
+        _snapshot.update { it.copy(state = PlaybackState.PLAYING) }
+        startMonitor()
+    }
+
+    private fun scanCurrentTrackSilence(track: AudioTrackItem, player: AudioBackendPlayer) {
+        silenceScanJob?.cancel()
+        silenceScanJob = engineScope.launch {
+            val bounds = silenceDetector.detectSilenceBounds(
+                appContext,
+                track.uri,
+                _config.value.silenceThresholdDb
+            )
+            currentSilenceBounds = bounds
+            if (bounds != null && bounds.hasLeadingSilence) {
+                if (player.currentPositionMs() < bounds.startAudioMs) {
+                    seekTo(bounds.startAudioMs)
+                }
+            }
+        }
+    }
+
+    private fun startMonitor() {
+        monitorJob?.cancel()
+        monitorJob = engineScope.launch {
+            while (isActive) {
+                val player = currentPlayer
+                if (player != null && player.isPlaying()) {
+                    val pos = player.currentPositionMs()
+                    val dur = player.durationMs()
+                    _snapshot.update { it.copy(positionMs = pos, durationMs = dur) }
+                    checkTransitionTrigger(pos, dur)
+                }
+                delay(100L)
+            }
+        }
+    }
+
+    private fun stopMonitor() {
+        monitorJob?.cancel()
+        monitorJob = null
+    }
+
+    private fun checkTransitionTrigger(positionMs: Long, durationMs: Long) {
+        if (durationMs <= 0L || isCrossfading) return
+
+        val cfg = _config.value
+        val curBackend = currentPlayer ?: return
+        val useLocalTrim = cfg.skipSilenceEnabled && !curBackend.supportsNativeSkipSilence && currentSilenceBounds != null
+
+        val effectiveEndMs = if (useLocalTrim) {
+            currentSilenceBounds!!.endAudioMs.coerceAtMost(durationMs)
+        } else {
+            durationMs
+        }
+
+        val remainingMs = effectiveEndMs - positionMs
+        val crossfadeMs = cfg.crossfadeSeconds * 1000L
+
+        if (crossfadeMs > 0L && nextPlayer != null && isNextPrepared && remainingMs <= crossfadeMs) {
+            triggerCrossfadeTransition(crossfadeMs.coerceAtMost(remainingMs.coerceAtLeast(300L)))
+            return
+        }
+
+        if (useLocalTrim && currentSilenceBounds?.hasTrailingSilence == true && remainingMs <= 120L) {
+            if (nextPlayer != null && isNextPrepared) {
+                promoteNextPlayerImmediately()
+            } else {
+                handlePrimaryCompletion()
+            }
+        }
+    }
+
+    private fun triggerCrossfadeTransition(actualDurationMs: Long) {
+        val outgoing = currentPlayer ?: return
+        val incoming = nextPlayer ?: return
+        val upcomingTrack = nextTrack ?: return
+
+        isCrossfading = true
+        _snapshot.update { it.copy(isCrossfading = true) }
+
+        if (_config.value.skipSilenceEnabled && !incoming.supportsNativeSkipSilence) {
+            nextSilenceBounds?.let { bounds ->
+                if (bounds.hasLeadingSilence) incoming.seekTo(bounds.startAudioMs)
+            }
+        }
+
+        incoming.setVolume(0f)
+        incoming.start()
+
+        fadeController.startCrossfade(
+            outgoing = outgoing,
+            incoming = incoming,
+            durationMs = actualDurationMs,
+            masterGainProvider = { masterGain() }
+        ) {
+            finishTransitionToIncoming(outgoing, incoming, upcomingTrack)
+        }
+    }
+
+    private fun promoteNextPlayerImmediately() {
+        val outgoing = currentPlayer ?: return
+        val incoming = nextPlayer ?: return
+        val upcomingTrack = nextTrack ?: return
+
+        if (_config.value.skipSilenceEnabled && !incoming.supportsNativeSkipSilence) {
+            nextSilenceBounds?.let { bounds ->
+                if (bounds.hasLeadingSilence) incoming.seekTo(bounds.startAudioMs)
+            }
+        }
+
+        incoming.setVolume(masterGain())
+        incoming.start()
+        finishTransitionToIncoming(outgoing, incoming, upcomingTrack)
+    }
+
+    private fun finishTransitionToIncoming(
+        outgoing: AudioBackendPlayer,
+        incoming: AudioBackendPlayer,
+        upcomingTrack: AudioTrackItem
+    ) {
+        outgoing.release()
+
+        currentPlayer = incoming
+        nextPlayer = null
+        currentTrack = upcomingTrack
+        nextTrack = null
+        currentSilenceBounds = nextSilenceBounds
+        nextSilenceBounds = null
+        isNextPrepared = false
+        isCrossfading = false
+
+        val sessionId = incoming.audioSessionId()
+        if (sessionId > 0) {
+            soundAliveController.attachToSession(sessionId, _config.value)
+        }
+
+        _snapshot.update {
+            it.copy(
+                state = PlaybackState.PLAYING,
+                currentTrack = upcomingTrack,
+                nextTrack = null,
+                positionMs = incoming.currentPositionMs(),
+                durationMs = incoming.durationMs().takeIf { d -> d > 0L } ?: upcomingTrack.durationMs,
+                audioSessionId = sessionId,
+                activePlaybackBackend = incoming.backendName,
+                isCrossfading = false
+            )
+        }
+
+        listener?.onTrackTransitioned(upcomingTrack)
+    }
+
+    private fun handlePrimaryCompletion() {
+        if (isCrossfading) return
+
+        val nxt = nextPlayer
+        val upcomingTrack = nextTrack
+        val outgoing = currentPlayer
+        if (nxt != null && isNextPrepared && upcomingTrack != null && outgoing != null) {
+            if (!nxt.isPlaying()) {
+                nxt.setVolume(masterGain())
+                nxt.start()
+            }
+            finishTransitionToIncoming(outgoing, nxt, upcomingTrack)
+            return
+        }
+
+        stopMonitor()
+        _snapshot.update { it.copy(state = PlaybackState.COMPLETED, positionMs = it.durationMs) }
+        listener?.onPlaybackCompleted()
+    }
+
+    private fun releaseCurrentPlayer() {
+        currentPlayer?.release()
+        currentPlayer = null
+    }
+
+    private fun releaseNextPlayer() {
+        nextPlayer?.release()
+        nextPlayer = null
+        isNextPrepared = false
+    }
+
+    private fun handleEngineError(message: String) {
+        stopMonitor()
+        _snapshot.update {
+            it.copy(state = PlaybackState.ERROR, isBuffering = false, errorMessage = message)
+        }
+        listener?.onError(message)
+    }
+}

@@ -14,6 +14,7 @@ import com.example.data.OfflineDownloadManager
 import com.example.data.SpotifyPlaylistService
 import com.example.data.local.DspPreferencesStore
 import com.example.data.local.IsaiDatabase
+import com.soundengine.player.SamsungStyleSoundEngine
 
 class AppContainer(context: Context) {
     val database: IsaiDatabase by lazy {
@@ -29,6 +30,8 @@ class AppContainer(context: Context) {
     val audioOutputDetector by lazy { AudioOutputDetector(context) }
 
     val deviceVolumeController by lazy { DeviceVolumeController(context) }
+
+    val soundEngine by lazy { SamsungStyleSoundEngine(context) }
 
     val jioSaavnService by lazy { JioSaavnService() }
 
@@ -55,7 +58,8 @@ class AppContainer(context: Context) {
         PlaybackController(
             context = context,
             repository = musicRepository,
-            prefsStore = dspPreferencesStore
+            prefsStore = dspPreferencesStore,
+            soundEngine = soundEngine
         )
     }
 }

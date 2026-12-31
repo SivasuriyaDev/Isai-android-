@@ -9,6 +9,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.audio.DspState
 import com.example.model.PlayingPlaylistContext
 import com.example.model.Song
+import com.soundengine.config.PlaybackBackend
+import com.soundengine.config.SoundAlivePreset
+import com.soundengine.config.SoundEngineConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -27,6 +30,67 @@ data class ResumePlaybackSnapshot(
     val playingPlaylistName: String? = null
 )
 
+@Serializable
+data class PersistedSoundEngineConfig(
+    val preferredBackend: String = PlaybackBackend.AUTO.name,
+    val crossfadeSeconds: Int = 0,
+    val skipSilenceEnabled: Boolean = false,
+    val silenceThresholdDb: Float = -45f,
+    val playSpeed: Float = 1.0f,
+    val smartVolumeEnabled: Boolean = false,
+    val smartVolumeTargetGainMb: Int = 350,
+    val gaplessEnabled: Boolean = true,
+    val fadeOnPlayPauseMs: Long = 180L,
+    val eqEnabled: Boolean = false,
+    val preset: String = SoundAlivePreset.NORMAL.name,
+    val customBandLevelsMb: List<Short> = emptyList(),
+    val bassBoostStrength: Short = 0,
+    val virtualizerStrength: Short = 0,
+    val useSamsungSoundAliveIfAvailable: Boolean = true
+) {
+    fun toSoundEngineConfig(): SoundEngineConfig {
+        val backend = runCatching { PlaybackBackend.valueOf(preferredBackend) }.getOrDefault(PlaybackBackend.AUTO)
+        val presetEnum = runCatching { SoundAlivePreset.valueOf(preset) }.getOrDefault(SoundAlivePreset.NORMAL)
+        return SoundEngineConfig(
+            preferredBackend = backend,
+            crossfadeSeconds = crossfadeSeconds,
+            skipSilenceEnabled = skipSilenceEnabled,
+            silenceThresholdDb = silenceThresholdDb,
+            playSpeed = playSpeed,
+            smartVolumeEnabled = smartVolumeEnabled,
+            smartVolumeTargetGainMb = smartVolumeTargetGainMb,
+            gaplessEnabled = gaplessEnabled,
+            fadeOnPlayPauseMs = fadeOnPlayPauseMs,
+            eqEnabled = eqEnabled,
+            preset = presetEnum,
+            customBandLevelsMb = customBandLevelsMb,
+            bassBoostStrength = bassBoostStrength,
+            virtualizerStrength = virtualizerStrength,
+            useSamsungSoundAliveIfAvailable = useSamsungSoundAliveIfAvailable
+        ).validated()
+    }
+
+    companion object {
+        fun from(cfg: SoundEngineConfig): PersistedSoundEngineConfig = PersistedSoundEngineConfig(
+            preferredBackend = cfg.preferredBackend.name,
+            crossfadeSeconds = cfg.crossfadeSeconds,
+            skipSilenceEnabled = cfg.skipSilenceEnabled,
+            silenceThresholdDb = cfg.silenceThresholdDb,
+            playSpeed = cfg.playSpeed,
+            smartVolumeEnabled = cfg.smartVolumeEnabled,
+            smartVolumeTargetGainMb = cfg.smartVolumeTargetGainMb,
+            gaplessEnabled = cfg.gaplessEnabled,
+            fadeOnPlayPauseMs = cfg.fadeOnPlayPauseMs,
+            eqEnabled = cfg.eqEnabled,
+            preset = cfg.preset.name,
+            customBandLevelsMb = cfg.customBandLevelsMb,
+            bassBoostStrength = cfg.bassBoostStrength,
+            virtualizerStrength = cfg.virtualizerStrength,
+            useSamsungSoundAliveIfAvailable = cfg.useSamsungSoundAliveIfAvailable
+        )
+    }
+}
+
 class DspPreferencesStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -36,6 +100,7 @@ class DspPreferencesStore(private val context: Context) {
         private val KEY_AUTO_DSP_OUTPUT = booleanPreferencesKey("auto_dsp_output_v1")
         private val KEY_RESUME_SNAPSHOT = stringPreferencesKey("resume_playback_v2")
         private val KEY_LAST_POSITION_MS = longPreferencesKey("last_position_ms_v2")
+        private val KEY_SOUND_ENGINE_CONFIG = stringPreferencesKey("sound_engine_config_v1")
     }
 
     val dspStateFlow: Flow<DspState> = context.isaiDataStore.data.map { prefs ->
@@ -57,6 +122,21 @@ class DspPreferencesStore(private val context: Context) {
     suspend fun setAutoDspOutput(enabled: Boolean) {
         context.isaiDataStore.edit { prefs ->
             prefs[KEY_AUTO_DSP_OUTPUT] = enabled
+        }
+    }
+
+    suspend fun loadSoundEngineConfig(): SoundEngineConfig {
+        val prefs = context.isaiDataStore.data.first()
+        val raw = prefs[KEY_SOUND_ENGINE_CONFIG] ?: return SoundEngineConfig()
+        return runCatching {
+            json.decodeFromString<PersistedSoundEngineConfig>(raw).toSoundEngineConfig()
+        }.getOrDefault(SoundEngineConfig())
+    }
+
+    suspend fun saveSoundEngineConfig(config: SoundEngineConfig) {
+        val encoded = json.encodeToString(PersistedSoundEngineConfig.from(config.validated()))
+        context.isaiDataStore.edit { prefs ->
+            prefs[KEY_SOUND_ENGINE_CONFIG] = encoded
         }
     }
 

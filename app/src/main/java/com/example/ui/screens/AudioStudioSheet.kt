@@ -120,6 +120,11 @@ import com.example.audio.applySpatialMode
 import com.example.audio.applyTubeMode
 import com.example.audio.applyUhqMode
 import com.example.ui.MainViewModel
+import com.soundengine.config.PlaybackBackend
+import com.soundengine.config.SoundAlivePreset
+import com.soundengine.config.SoundEngineConfig
+import com.soundengine.config.SoundEngineSnapshot
+import com.soundengine.dsp.EqBandInfo
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
@@ -145,6 +150,8 @@ fun AudioStudioDialog(
     onDismiss: () -> Unit
 ) {
     val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val soundEngineConfig by viewModel.soundEngineConfig.collectAsStateWithLifecycle()
+    val soundEngineSnapshot by viewModel.soundEngineSnapshot.collectAsStateWithLifecycle()
     val currentOutput by viewModel.currentAudioOutput.collectAsStateWithLifecycle()
     val autoOutputEnabled by viewModel.autoDspOutputEnabled.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -321,6 +328,14 @@ fun AudioStudioDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                EngineStatusPill(
+                                    label = soundEngineSnapshot.activePlaybackBackend.uppercase(Locale.US),
+                                    active = soundEngineSnapshot.activePlaybackBackend != "None",
+                                    color = EmeraldBright
+                                )
+                                if (soundEngineSnapshot.isCrossfading) {
+                                    EngineStatusPill("CROSSFADING", true, CyanAccent)
+                                }
                                 EngineStatusPill("UHQ", !dspState.masterBypass && dspState.uhqEnabled && dspState.uhqMode != UhqMode.OFF, CyanAccent)
                                 EngineStatusPill("ATMOS 3D", !dspState.masterBypass && dspState.spatialEnabled, VioletAccent)
                                 EngineStatusPill("MB-DRC", !dspState.masterBypass && dspState.compressorEnabled && dspState.multibandEnabled, WarmAmber)
@@ -395,7 +410,14 @@ fun AudioStudioDialog(
 
                 // Rack Tabs
                 item {
-                    val tabs = listOf("SoundAlive+", "10-Band EQ", "Bass & Tube", "3D & Hall", "Dynamics & Ears")
+                    val tabs = listOf(
+                        "SoundAlive+",
+                        "Engine v2",
+                        "10-Band EQ",
+                        "Bass & Tube",
+                        "3D & Hall",
+                        "Dynamics & Ears"
+                    )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -427,9 +449,18 @@ fun AudioStudioDialog(
                             onUpdate = { viewModel.updateDsp(it) },
                             onStartEarTest = { showAdaptWizard = true }
                         )
-                        1 -> EqAndFiltersRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
-                        2 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
-                        3 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        1 -> SoundEngineDualBackendRack(
+                            config = soundEngineConfig,
+                            snapshot = soundEngineSnapshot,
+                            eqBands = viewModel.getSoundEngineEqBands(),
+                            fineVolume = viewModel.getFineVolume(),
+                            onUpdateConfig = { viewModel.updateSoundEngineConfig(it) },
+                            onFineVolumeChange = { viewModel.setFineVolume(it) },
+                            onOpenSystemSoundAlive = { viewModel.openSystemSoundAlive() }
+                        )
+                        2 -> EqAndFiltersRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        3 -> BassAndTubeRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
+                        4 -> SpatialAndReverbRack(dspState = dspState, onUpdate = { viewModel.updateDsp(it) })
                         else -> DynamicsAndHearingRack(
                             dspState = dspState,
                             onUpdate = { viewModel.updateDsp(it) },
@@ -1958,3 +1989,270 @@ private fun DspSliderRow(
         )
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SoundEngineDualBackendRack(
+    config: SoundEngineConfig,
+    snapshot: SoundEngineSnapshot,
+    eqBands: List<EqBandInfo>,
+    fineVolume: Int,
+    onUpdateConfig: ((SoundEngineConfig) -> SoundEngineConfig) -> Unit,
+    onFineVolumeChange: (Int) -> Unit,
+    onOpenSystemSoundAlive: () -> Unit
+) {
+    var localFineVol by remember(fineVolume) { mutableIntStateOf(fineVolume) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Dual-Backend Routing & Transitions Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = ObsidianCard,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+                .testTag("sound_engine_backend_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dual-Backend Sound Engine",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Active: ${snapshot.activePlaybackBackend} · ${snapshot.activeDspBackend}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldBright,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Text("Preferred Backend", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val backendOptions = listOf(
+                        PlaybackBackend.AUTO to "Auto (Dual)",
+                        PlaybackBackend.MEDIA_PLAYER to "MediaPlayer",
+                        PlaybackBackend.EXO_PLAYER to "ExoPlayer"
+                    )
+                    backendOptions.forEach { (backend, label) ->
+                        FilterChip(
+                            selected = config.preferredBackend == backend,
+                            onClick = { onUpdateConfig { it.copy(preferredBackend = backend) } },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldPrimary,
+                                selectedLabelColor = Color.Black,
+                                containerColor = ObsidianElevated,
+                                labelColor = TextPrimary
+                            ),
+                            modifier = Modifier.testTag("engine_backend_${backend.name.lowercase(Locale.US)}")
+                        )
+                    }
+                }
+
+                DspSliderRow(
+                    label = "Equal-Power Crossfade",
+                    value = config.crossfadeSeconds.toFloat(),
+                    range = 0f..12f,
+                    unit = "s"
+                ) { v ->
+                    onUpdateConfig { it.copy(crossfadeSeconds = v.roundToInt()) }
+                }
+
+                DspSliderRow(
+                    label = "Playback Speed",
+                    value = config.playSpeed,
+                    range = 0.5f..2.0f,
+                    unit = "x"
+                ) { v ->
+                    val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.5f, 2.0f)
+                    onUpdateConfig { it.copy(playSpeed = snapped) }
+                }
+
+                DspSliderRow(
+                    label = "Fine Volume (0–150 steps)",
+                    value = localFineVol.toFloat(),
+                    range = 0f..150f,
+                    unit = ""
+                ) { v ->
+                    val stepped = v.roundToInt().coerceIn(0, 150)
+                    localFineVol = stepped
+                    onFineVolumeChange(stepped)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Hardware Gapless Playback", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("Zero-gap next track pre-buffering", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = config.gaplessEnabled,
+                        onCheckedChange = { e -> onUpdateConfig { it.copy(gaplessEnabled = e) } },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary),
+                        modifier = Modifier.testTag("engine_gapless_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Skip Silence", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("Live stream trim + local PCM RMS detector", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = config.skipSilenceEnabled,
+                        onCheckedChange = { e -> onUpdateConfig { it.copy(skipSilenceEnabled = e) } },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary),
+                        modifier = Modifier.testTag("engine_skip_silence_switch")
+                    )
+                }
+
+                if (config.skipSilenceEnabled) {
+                    DspSliderRow(
+                        label = "Silence Threshold",
+                        value = config.silenceThresholdDb,
+                        range = -70f..-20f,
+                        unit = "dB"
+                    ) { v ->
+                        onUpdateConfig { it.copy(silenceThresholdDb = v.roundToInt().toFloat()) }
+                    }
+                }
+            }
+        }
+
+        // SoundAlive AudioFX / Smart Volume Card
+        StudioRackCard(
+            title = "SoundAlive AudioFX Pipeline",
+            enabled = config.eqEnabled,
+            onToggle = { enabled -> onUpdateConfig { it.copy(eqEnabled = enabled) } }
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SoundAlivePreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = config.preset == preset && config.eqEnabled,
+                        onClick = { onUpdateConfig { it.copy(eqEnabled = true, preset = preset) } },
+                        label = { Text(preset.displayName) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanAccent,
+                            selectedLabelColor = Color.Black,
+                            containerColor = ObsidianElevated,
+                            labelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("soundalive_preset_${preset.name.lowercase(Locale.US)}")
+                    )
+                }
+            }
+
+            if (eqBands.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                eqBands.forEachIndexed { idx, band ->
+                    val currentDb = (config.customBandLevelsMb.getOrNull(idx) ?: band.currentLevelMb) / 100f
+                    val minDb = band.minLevelMb / 100f
+                    val maxDb = band.maxLevelMb / 100f
+                    DspSliderRow(
+                        label = if (band.centerFreqHz >= 1000) "${band.centerFreqHz / 1000} kHz" else "${band.centerFreqHz} Hz",
+                        value = currentDb,
+                        range = minDb..maxDb,
+                        unit = "dB"
+                    ) { db ->
+                        val targetMb = (db * 100f).roundToInt()
+                            .coerceIn(band.minLevelMb.toInt(), band.maxLevelMb.toInt())
+                            .toShort()
+                        onUpdateConfig { cur ->
+                            val nextLevels = MutableList(eqBands.size) { bIdx ->
+                                cur.customBandLevelsMb.getOrElse(bIdx) { eqBands[bIdx].currentLevelMb }
+                            }
+                            nextLevels[idx] = targetMb
+                            cur.copy(eqEnabled = true, preset = SoundAlivePreset.USER, customBandLevelsMb = nextLevels)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            DspSliderRow(
+                label = "AudioFX BassBoost",
+                value = config.bassBoostStrength.toFloat(),
+                range = 0f..1000f,
+                unit = ""
+            ) { v ->
+                onUpdateConfig { it.copy(bassBoostStrength = v.roundToInt().toShort()) }
+            }
+
+            DspSliderRow(
+                label = "AudioFX 3D Virtualizer",
+                value = config.virtualizerStrength.toFloat(),
+                range = 0f..1000f,
+                unit = ""
+            ) { v ->
+                onUpdateConfig { it.copy(virtualizerStrength = v.roundToInt().toShort()) }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Smart Volume (LoudnessEnhancer)", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    Text("Normalizes quieter tracks", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                Switch(
+                    checked = config.smartVolumeEnabled,
+                    onCheckedChange = { e -> onUpdateConfig { it.copy(smartVolumeEnabled = e) } },
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = EmeraldPrimary),
+                    modifier = Modifier.testTag("engine_smart_volume_switch")
+                )
+            }
+
+            if (config.smartVolumeEnabled) {
+                DspSliderRow(
+                    label = "Target Loudness Gain",
+                    value = config.smartVolumeTargetGainMb.toFloat(),
+                    range = 0f..1000f,
+                    unit = "mB"
+                ) { v ->
+                    onUpdateConfig { it.copy(smartVolumeTargetGainMb = v.roundToInt()) }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenSystemSoundAlive,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_system_soundalive_btn")
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open System SoundAlive / Equalizer")
+            }
+        }
+    }
+}
+

@@ -23,6 +23,9 @@ import com.example.model.Playlist
 import com.example.model.PlaylistDownloadProgress
 import com.example.model.Song
 import com.example.model.TamilMood
+import com.soundengine.config.SoundEngineConfig
+import com.soundengine.config.SoundEngineSnapshot
+import com.soundengine.dsp.EqBandInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -78,6 +81,9 @@ class MainViewModel(
 
     val dspState: StateFlow<DspState> = prefsStore.dspStateFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DspState())
+
+    val soundEngineConfig: StateFlow<SoundEngineConfig> = playback.soundEngineConfig
+    val soundEngineSnapshot: StateFlow<SoundEngineSnapshot> = playback.soundEngineSnapshot
 
     val currentAudioOutput: StateFlow<DetectedAudioOutput> =
         container.audioOutputDetector.currentOutput
@@ -531,6 +537,26 @@ class MainViewModel(
         viewModelScope.launch {
             prefsStore.saveDspState(next)
         }
+    }
+
+    // SamsungStyleSoundEngine v2 mutations
+    fun updateSoundEngineConfig(transform: (SoundEngineConfig) -> SoundEngineConfig) {
+        playback.updateSoundEngineConfig(transform)
+    }
+
+    fun getSoundEngineEqBands(): List<EqBandInfo> = playback.getEqualizerBands()
+
+    fun openSystemSoundAlive() {
+        val opened = playback.openSystemSoundAlive()
+        if (!opened) {
+            notify("Play a track first or no system Equalizer panel found on this device.")
+        }
+    }
+
+    fun getFineVolume(): Int = playback.getFineVolume()
+
+    fun setFineVolume(level0To150: Int) {
+        playback.setFineVolume(level0To150)
     }
 
     fun toggleAutoDspOutput(enabled: Boolean) {
