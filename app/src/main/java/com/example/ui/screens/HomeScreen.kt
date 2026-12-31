@@ -34,11 +34,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,15 +83,16 @@ fun HomeScreen(
     onOpenArtist: (String) -> Unit,
     onNavigateExplore: () -> Unit
 ) {
-    val autoPlaylists by viewModel.autoPlaylists.collectAsState()
-    val customPlaylists by viewModel.customPlaylists.collectAsState()
-    val featuredSongs by viewModel.featuredSongs.collectAsState()
-    val playback by viewModel.playbackState.collectAsState()
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    val offlineMap by viewModel.offlineTracksMap.collectAsState()
-    val activeDownloads by viewModel.activeSongDownloads.collectAsState()
-    val isRefreshing by viewModel.isRefreshingFeed.collectAsState()
-    val dspState by viewModel.dspState.collectAsState()
+    val autoPlaylists by viewModel.autoPlaylists.collectAsStateWithLifecycle()
+    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+    val featuredSongs by viewModel.featuredSongs.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeSongDownloads.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingFeed.collectAsStateWithLifecycle()
+    val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
 
     var selectedTab by remember { mutableStateOf("all") }
 
@@ -393,7 +394,6 @@ fun HomeScreen(
         }
 
         items(filteredTracks.take(16), key = { it.id }) { song ->
-            val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
             val offlineKey = viewModel.repository.offlineManager.buildTrackKey(song)
             TrackRow(
                 song = song,

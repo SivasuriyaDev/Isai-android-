@@ -45,6 +45,7 @@ class MainViewModel(
     private val prefsStore = container.dspPreferencesStore
 
     val playbackState: StateFlow<PlaybackUiState> = playback.state
+    val playbackPositionMs: StateFlow<Long> = playback.positionMs
 
     val autoPlaylists: StateFlow<List<Playlist>> = repository.autoPlaylists
     val featuredSongs: StateFlow<List<Song>> = repository.featuredSongs
@@ -350,7 +351,7 @@ class MainViewModel(
         )
         _selectedPlaylist.value = enriched
         if (enriched.isSpotifyMatched || enriched.songs.any { it.streamUrl.isBlank() || it.imageUrl.isBlank() || it.imageUrl == enriched.coverUrl }) {
-            repository.hydratePlaylistArtwork(enriched.songs, enriched.coverUrl, maxToFetch = 60, playlistId = enriched.id)
+            repository.hydratePlaylistArtwork(enriched.songs, enriched.coverUrl, maxToFetch = 10, playlistId = enriched.id)
         }
     }
 
@@ -379,7 +380,13 @@ class MainViewModel(
             val loaded = repository.loadDirectoryPlaylist(dirId, forceRefresh = forceRefresh)
             if (loaded != null) {
                 _selectedPlaylist.value = loaded
-                repository.hydratePlaylistArtwork(loaded.songs, loaded.coverUrl, maxToFetch = 60, playlistId = loaded.id, clearAttempted = forceRefresh)
+                repository.hydratePlaylistArtwork(
+                    loaded.songs,
+                    loaded.coverUrl,
+                    maxToFetch = if (forceRefresh) 60 else 10,
+                    playlistId = loaded.id,
+                    clearAttempted = forceRefresh
+                )
                 if (forceRefresh) notify("Synced \"${loaded.name}\" (${loaded.songs.size} tracks)")
             }
             _isLoadingPlaylist.value = false
@@ -507,7 +514,10 @@ class MainViewModel(
         TamilMatching.generateM3UPlaylist(playlist.name, playlist.songs)
 
     // Sheet toggles
-    fun setShowFullPlayer(show: Boolean) { _showFullPlayer.value = show }
+    fun setShowFullPlayer(show: Boolean) {
+        _showFullPlayer.value = show
+        playback.setFullPlayerVisible(show)
+    }
     fun setShowDspStudio(show: Boolean) { _showDspStudio.value = show }
     fun setSongForPlaylistModal(song: Song?) { _songForPlaylistModal.value = song }
     fun setShowAutoMixModal(show: Boolean) { _showAutoMixModal.value = show }

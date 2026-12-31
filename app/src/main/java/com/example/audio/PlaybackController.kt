@@ -39,7 +39,6 @@ data class PlaybackUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val isResolvingStream: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
@@ -56,6 +55,9 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var progressJob: Job? = null
@@ -68,6 +70,10 @@ class PlaybackController(
     private var consecutiveAutoSkips = 0
     private var lastKnownGoodPositionMs = 0L
     private var pendingAutoPlayResume = false
+    private var isUiForeground = true
+    private var isFullPlayerVisible = false
+    private var lastSavedPosMs = -1L
+    private var lastPosSavedAtMs = 0L
 
     private val wakeLock: PowerManager.WakeLock? by lazy {
         runCatching {
@@ -78,7 +84,7 @@ class PlaybackController(
         }.getOrNull()
     }
 
-    private fun acquireTransitionWakeLock(timeoutMs: Long = 45_000L) {
+    private fun acquireTransitionWakeLock(timeoutMs: Long = 25_000L) {
         runCatching {
             val wl = wakeLock ?: return
             if (!wl.isHeld) {
@@ -94,20 +100,70 @@ class PlaybackController(
         }
     }
 
+    fun setUiForeground(foreground: Boolean) {
+        if (isUiForeground == foreground) return
+        isUiForeground = foreground
+        val controller = mediaController
+        if (foreground) {
+            if (controller != null) {
+                val pos = controller.currentPosition.coerceAtLeast(0L)
+                if (pos > 0L) lastKnownGoodPositionMs = pos
+                _positionMs.value = pos
+                if (controller.isPlaying) {
+                    startProgressLoop()
+                }
+            }
+        } else {
+            progressJob?.cancel()
+            progressJob = null
+            if (_state.value.currentSong != null) {
+                val pos = (controller?.currentPosition ?: _positionMs.value).coerceAtLeast(0L)
+                if (pos > 0L) lastKnownGoodPositionMs = pos
+                _positionMs.value = pos
+                persistPositionIfNeeded(pos, force = true)
+            }
+        }
+    }
+
+    fun setFullPlayerVisible(visible: Boolean) {
+        if (isFullPlayerVisible == visible) return
+        isFullPlayerVisible = visible
+        if (isUiForeground && mediaController?.isPlaying == true) {
+            startProgressLoop()
+        }
+    }
+
+    private fun persistPositionIfNeeded(pos: Long, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force) {
+            if (now - lastPosSavedAtMs < 30_000L) return
+            if (lastSavedPosMs >= 0L && kotlin.math.abs(pos - lastSavedPosMs) < 1500L) return
+        } else if (lastSavedPosMs >= 0L && kotlin.math.abs(pos - lastSavedPosMs) < 1000L) {
+            return
+        }
+        lastSavedPosMs = pos
+        lastPosSavedAtMs = now
+        scope.launch(Dispatchers.IO) {
+            prefsStore.saveResumePosition(pos)
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
                 consecutiveAutoSkips = 0
-                startProgressLoop()
+                if (isUiForeground) {
+                    startProgressLoop()
+                }
             } else {
                 progressJob?.cancel()
-                val pos = (mediaController?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+                progressJob = null
+                val pos = (mediaController?.currentPosition ?: _positionMs.value).coerceAtLeast(0L)
                 if (pos > 0L) lastKnownGoodPositionMs = pos
-                _state.value.currentSong?.let {
-                    scope.launch(Dispatchers.IO) {
-                        prefsStore.saveResumePosition(pos)
-                    }
+                _positionMs.value = pos
+                if (_state.value.currentSong != null) {
+                    persistPositionIfNeeded(pos, force = true)
                 }
             }
         }
@@ -144,11 +200,13 @@ class PlaybackController(
             retryCountForSongId = null
             retryAttempts = 0
             lastKnownGoodPositionMs = 0L
+            lastSavedPosMs = 0L
+            lastPosSavedAtMs = System.currentTimeMillis()
+            _positionMs.value = 0L
 
             _state.update {
                 it.copy(
                     currentSong = nextSong,
-                    positionMs = 0L,
                     durationMs = dur,
                     playbackError = null,
                     isResolvingStream = false
@@ -174,7 +232,7 @@ class PlaybackController(
             val controller = mediaController
             val resumePos = maxOf(
                 controller?.currentPosition?.takeIf { it > 0L } ?: 0L,
-                _state.value.positionMs,
+                _positionMs.value,
                 lastKnownGoodPositionMs
             ).coerceAtLeast(0L)
 
@@ -191,7 +249,6 @@ class PlaybackController(
                 val targetSeek = if (isLatePosition) resumePos else 0L
 
                 _state.update { it.copy(isBuffering = true, playbackError = null) }
-                acquireTransitionWakeLock()
                 retryJob?.cancel()
                 retryJob = scope.launch {
                     delay(backoffMs)
@@ -259,7 +316,7 @@ class PlaybackController(
                                 song = it,
                                 autoPlay = true,
                                 forceRefresh = false,
-                                initialSeekMs = _state.value.positionMs
+                                initialSeekMs = _positionMs.value
                             )
                         }
                     } else if (controller.currentMediaItem != null) {
@@ -279,13 +336,14 @@ class PlaybackController(
                     PlayingPlaylistContext(snap.playingPlaylistId, snap.playingPlaylistName)
                 } else null
                 lastKnownGoodPositionMs = snap.positionMs
+                lastSavedPosMs = snap.positionMs
+                _positionMs.value = snap.positionMs
                 _state.update {
                     it.copy(
                         currentSong = snap.song,
                         queue = snap.queue.ifEmpty { listOf(snap.song) },
                         originalQueue = snap.queue.ifEmpty { listOf(snap.song) },
                         playingPlaylist = ctx,
-                        positionMs = snap.positionMs,
                         durationMs = snap.song.durationSec * 1000L
                     )
                 }
@@ -303,6 +361,7 @@ class PlaybackController(
         retryAttempts = 0
         consecutiveAutoSkips = 0
         lastKnownGoodPositionMs = 0L
+        _positionMs.value = 0L
 
         val newQueue = (queue?.takeIf { it.isNotEmpty() }
             ?: _state.value.queue.takeIf { it.any { q -> q.id == song.id } }
@@ -317,7 +376,6 @@ class PlaybackController(
                 queue = if (it.shuffleEnabled) shuffleWithCurrentFirst(song, finalOriginal) else newQueue,
                 originalQueue = finalOriginal,
                 playingPlaylist = playlistContext ?: it.playingPlaylist,
-                positionMs = 0L,
                 durationMs = song.durationSec * 1000L,
                 playbackError = null
             )
@@ -337,7 +395,7 @@ class PlaybackController(
                 active,
                 autoPlay = true,
                 forceRefresh = false,
-                initialSeekMs = _state.value.positionMs
+                initialSeekMs = _positionMs.value
             )
             return
         }
@@ -354,7 +412,7 @@ class PlaybackController(
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         lastKnownGoodPositionMs = clamped
-        _state.update { it.copy(positionMs = clamped) }
+        _positionMs.value = clamped
         mediaController?.seekTo(clamped)
     }
 
@@ -382,6 +440,7 @@ class PlaybackController(
                 retryCountForSongId = null
                 retryAttempts = 0
                 lastKnownGoodPositionMs = 0L
+                _positionMs.value = 0L
                 controller.seekTo(nextMediaIdx, 0L)
                 controller.playWhenReady = true
                 return
@@ -393,7 +452,7 @@ class PlaybackController(
     fun skipPrevious() {
         val cur = _state.value.currentSong ?: return
         val controller = mediaController
-        if ((controller?.currentPosition ?: _state.value.positionMs) > 3500L) {
+        if ((controller?.currentPosition ?: _positionMs.value) > 3500L) {
             seekTo(0L)
             return
         }
@@ -410,10 +469,10 @@ class PlaybackController(
         retryCountForSongId = null
         retryAttempts = 0
         lastKnownGoodPositionMs = 0L
+        _positionMs.value = 0L
         _state.update {
             it.copy(
                 currentSong = song,
-                positionMs = 0L,
                 durationMs = song.durationSec * 1000L,
                 playbackError = null
             )
@@ -504,13 +563,12 @@ class PlaybackController(
         val q = s.queue
         val idx = q.indexOfFirst { it.id == cur.id }
         if (idx >= 0 && idx + 1 < q.size) {
-            acquireTransitionWakeLock()
             playQueueItem(q[idx + 1])
         } else if (s.repeatMode == RepeatMode.ALL && q.isNotEmpty()) {
-            acquireTransitionWakeLock()
             playQueueItem(q.first())
         } else {
-            _state.update { it.copy(isPlaying = false, positionMs = 0L) }
+            _positionMs.value = 0L
+            _state.update { it.copy(isPlaying = false) }
             mediaController?.seekTo(0L)
             mediaController?.pause()
         }
@@ -596,14 +654,16 @@ class PlaybackController(
     ) {
         resolveJob?.cancel()
         preQueueJob?.cancel()
-        acquireTransitionWakeLock()
+        val instant = if (!forceRefresh) repository.getInstantCachedSong(song) else null
+        val hasInstant = instant != null && instant.streamUrl.isNotBlank() &&
+            !TamilMatching.isPreviewAudioUrl(instant.streamUrl)
+        if (!hasInstant) {
+            acquireTransitionWakeLock()
+        }
         resolveJob = scope.launch {
             try {
-                val instant = if (!forceRefresh) repository.getInstantCachedSong(song) else null
-                val resolved = if (instant != null && instant.streamUrl.isNotBlank() &&
-                    !TamilMatching.isPreviewAudioUrl(instant.streamUrl)
-                ) {
-                    instant
+                val resolved = if (hasInstant) {
+                    instant!!
                 } else {
                     _state.update { it.copy(isResolvingStream = true, playbackError = null) }
                     repository.resolvePlayableSong(song, forceRefresh = forceRefresh)
@@ -640,6 +700,8 @@ class PlaybackController(
                     )
                 }
 
+                lastSavedPosMs = initialSeekMs
+                lastPosSavedAtMs = System.currentTimeMillis()
                 launch(Dispatchers.IO) {
                     repository.recordRecentSong(resolved)
                     prefsStore.saveResumeSnapshot(
@@ -672,21 +734,21 @@ class PlaybackController(
 
     private fun startProgressLoop() {
         progressJob?.cancel()
+        if (!isUiForeground) return
         progressJob = scope.launch {
-            var tickCount = 0
-            while (isActive) {
+            while (isActive && isUiForeground) {
                 val controller = mediaController
                 if (controller != null && controller.isPlaying) {
                     val pos = controller.currentPosition.coerceAtLeast(0L)
                     if (pos > 0L) lastKnownGoodPositionMs = pos
-                    val dur = controller.duration.takeIf { it > 0L } ?: _state.value.durationMs
-                    _state.update { it.copy(positionMs = pos, durationMs = dur) }
-                    tickCount++
-                    if (tickCount % 10 == 0) {
-                        launch(Dispatchers.IO) { prefsStore.saveResumePosition(pos) }
+                    _positionMs.value = pos
+                    val dur = controller.duration.takeIf { it > 0L }
+                    if (dur != null && dur != _state.value.durationMs) {
+                        _state.update { it.copy(durationMs = dur) }
                     }
+                    persistPositionIfNeeded(pos, force = false)
                 }
-                delay(400L)
+                delay(if (isFullPlayerVisible) 500L else 1000L)
             }
         }
     }

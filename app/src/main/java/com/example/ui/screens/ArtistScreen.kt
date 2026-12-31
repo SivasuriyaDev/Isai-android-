@@ -32,8 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,10 +69,11 @@ fun ArtistScreen(
     onBack: () -> Unit,
     onOpenArtist: (String) -> Unit
 ) {
-    val playback by viewModel.playbackState.collectAsState()
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    val offlineMap by viewModel.offlineTracksMap.collectAsState()
-    val activeDownloads by viewModel.activeSongDownloads.collectAsState()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeSongDownloads.collectAsStateWithLifecycle()
+    val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
 
     if (profile == null) {
         Box(
@@ -271,7 +273,7 @@ fun ArtistScreen(
                 song = song,
                 isCurrent = playback.currentSong?.id == song.id,
                 isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
-                isLiked = likedSongs.any { it.id == song.id },
+                isLiked = likedIds.contains(song.id),
                 isOffline = offlineMap.containsKey(offlineKey),
                 isDownloading = activeDownloads.contains(song.id),
                 indexNumber = idx + 1,

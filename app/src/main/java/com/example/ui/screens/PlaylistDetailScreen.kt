@@ -52,13 +52,13 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,14 +107,15 @@ fun PlaylistDetailScreen(
     onOpenArtist: (String) -> Unit,
     onExportM3U: (Playlist) -> Unit
 ) {
-    val playback by viewModel.playbackState.collectAsState()
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    val customPlaylists by viewModel.customPlaylists.collectAsState()
-    val offlineMap by viewModel.offlineTracksMap.collectAsState()
-    val activeDownloads by viewModel.activeSongDownloads.collectAsState()
-    val dlProgress by viewModel.playlistDownloadProgress.collectAsState()
-    val resolvedArtworkMap by viewModel.resolvedArtworkMap.collectAsState()
-    val resolvedReadyKeys by viewModel.resolvedReadyKeys.collectAsState()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeSongDownloads.collectAsStateWithLifecycle()
+    val dlProgress by viewModel.playlistDownloadProgress.collectAsStateWithLifecycle()
+    val resolvedArtworkMap by viewModel.resolvedArtworkMap.collectAsStateWithLifecycle()
+    val resolvedReadyKeys by viewModel.resolvedReadyKeys.collectAsStateWithLifecycle()
+    val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
 
     var showFilter by remember(playlist.id) { mutableStateOf(false) }
     var filterText by remember(playlist.id) { mutableStateOf("") }
@@ -652,7 +653,7 @@ fun PlaylistDetailScreen(
                     song = displaySong,
                     isCurrent = playback.currentSong?.id == song.id,
                     isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
-                    isLiked = likedSongs.any { it.id == song.id },
+                    isLiked = likedIds.contains(song.id),
                     isOffline = offlineMap.containsKey(offlineKey),
                     isDownloading = activeDownloads.contains(song.id),
                     indexNumber = null,

@@ -129,37 +129,12 @@ inline double softKneeGainRedDb(double envDb, double threshDb, double ratio, dou
     return 0.0;
 }
 
-inline double tubeWaveshape(double x, int mode, float drivePct, float bias, float oddEvenPct) {
-    double driveNorm = std::max(0.0, std::min(1.0, static_cast<double>(drivePct) / 100.0));
-    if (driveNorm <= 0.005) return x;
-
-    double modeMul = 2.3;
-    switch (mode) {
-        case 1: modeMul = 3.2; break; // pentode
-        case 2: modeMul = 1.7; break; // class_a
-        case 3: modeMul = 2.7; break; // vintage
-        case 4: modeMul = 4.5; break; // overdrive
-        default: modeMul = 2.3; break; // triode
-    }
-
-    double k = 1.0 + driveNorm * modeMul;
-    double evenRatio = std::max(0.0, std::min(1.0, static_cast<double>(oddEvenPct) / 100.0));
-    double clampedBias = std::max(-0.35, std::min(0.35, static_cast<double>(bias)));
-
-    // Unity small-signal slope (tanh(kx)/k) avoids lifting background noise floor on quiet passages
-    double biased = x + clampedBias * 0.35 * driveNorm;
+inline double tubeWaveshapeFast(double x, double k, double evenCoeff, double biasedZero, double dcOffset, double makeup) {
+    double biased = x + biasedZero;
     double symPart = std::tanh(k * biased) / k;
     double asymScale = biased >= 0.0 ? (k * 1.15) : (k * 0.85);
     double asymPart = std::tanh(asymScale * biased) / k;
-
-    // Zero-bias DC offset compensation
-    double zeroBiased = clampedBias * 0.35 * driveNorm;
-    double zeroSym = std::tanh(k * zeroBiased) / k;
-    double zeroAsym = std::tanh(k * 1.15 * zeroBiased) / k;
-    double dc = zeroSym * (1.0 - evenRatio * 0.65) + zeroAsym * (evenRatio * 0.65);
-
-    double makeup = 1.0 + 0.14 * driveNorm;
-    double blended = (symPart * (1.0 - evenRatio * 0.65) + asymPart * (evenRatio * 0.65) - dc) * makeup;
+    double blended = (symPart * (1.0 - evenCoeff) + asymPart * evenCoeff - dcOffset) * makeup;
     return std::max(-1.0, std::min(1.0, sanitizeDouble(blended)));
 }
 
@@ -185,6 +160,11 @@ DspEngine::DspEngine() {
     }
     for (int i = 0; i < kFftSize; ++i) {
         fftWindow_[i] = 0.5f * (1.0f - std::cos(2.0f * static_cast<float>(kPi) * i / (kFftSize - 1)));
+    }
+    for (int i = 0; i < kFftSize / 2; ++i) {
+        double ang = (-2.0 * kPi * i) / kFftSize;
+        fftTwiddleRe_[i] = static_cast<float>(std::cos(ang));
+        fftTwiddleIm_[i] = static_cast<float>(std::sin(ang));
     }
     configure(48000, 2);
 }
@@ -222,6 +202,20 @@ void DspEngine::configure(int sampleRate, int channelCount) {
     preDelayL_.assign(kPreDelayMax, 0.0f);
     preDelayR_.assign(kPreDelayMax, 0.0f);
     limLookaheadSamples_ = std::max(32, std::min(kLimLookaheadMax - 1, static_cast<int>(sampleRate_ * 0.0025)));
+
+    // Precompute log-spaced spectrum bin bounds once per sampleRate change
+    int halfBins = kFftSize / 2;
+    float binHz = static_cast<float>(sampleRate_) / static_cast<float>(kFftSize);
+    for (int b = 0; b < kSpectrumBins; ++b) {
+        float t0 = static_cast<float>(b) / kSpectrumBins;
+        float t1 = static_cast<float>(b + 1) / kSpectrumBins;
+        float f0 = 35.0f * std::pow(18000.0f / 35.0f, t0);
+        float f1 = 35.0f * std::pow(18000.0f / 35.0f, t1);
+        int k0 = std::max(1, std::min(halfBins - 1, static_cast<int>(f0 / binHz)));
+        int k1 = std::max(k0, std::min(halfBins - 1, static_cast<int>(f1 / binHz)));
+        specK0_[b] = k0;
+        specK1_[b] = k1;
+    }
 
     resetState();
     lastLoudnessContourKey_ = -1.0f;
@@ -319,6 +313,12 @@ void DspEngine::resetState() {
     for (auto& a : allpassR_) std::fill(a.buf.begin(), a.buf.end(), 0.0f);
     compEnv_ = 0.0;
     limEnv_ = 1.0;
+    compCtrlCounter_ = 0;
+    mbGainLow_ = 1.0;
+    mbGainMid_ = 1.0;
+    mbGainHigh_ = 1.0;
+    compGainSmooth_ = 1.0;
+    lastMaxGrDb_ = 0.0;
     limDelayL_.fill(0.0f);
     limDelayR_.fill(0.0f);
     limIdx_ = 0;
@@ -339,6 +339,10 @@ void DspEngine::setDeviceVolumeFraction(float volumeFraction) {
     liveVolumeFraction_.store(clamped, std::memory_order_relaxed);
 }
 
+void DspEngine::setTelemetryEnabled(bool enabled) {
+    telemetryEnabled_.store(enabled, std::memory_order_relaxed);
+}
+
 void DspEngine::rebuildLoudnessCoefficients() {
     const double sr = static_cast<double>(sampleRate_);
     const float vol = liveVolumeFraction_.load(std::memory_order_relaxed);
@@ -348,6 +352,7 @@ void DspEngine::rebuildLoudnessCoefficients() {
     float key = amt * lowVolFactor;
     if (std::abs(key - lastLoudnessContourKey_) < 0.015f) return;
     lastLoudnessContourKey_ = key;
+    hasLoudness_ = activeParams_.adaptLoudnessEnabled && key > 0.02f;
 
     double lowBoostDb = key * 4.2;
     double highBoostDb = key * 2.8;
@@ -483,85 +488,154 @@ void DspEngine::rebuildCoefficients() {
 
     lastLoudnessContourKey_ = -1.0f;
     rebuildLoudnessCoefficients();
+
+    // Cache stage constants so the real-time audio callback runs zero exp()/pow()/tanh(0) setup per buffer
+    const bool bypass = activeParams_.masterBypass;
+    targetInGain_ = bypass ? 1.0 : dbToLinear(activeParams_.inputGainDb);
+    targetOutGain_ = bypass ? 1.0 : dbToLinear(activeParams_.outputGainDb);
+    double balNorm = bypass ? 0.0 : std::max(-1.0, std::min(1.0, static_cast<double>(activeParams_.stereoBalance) / 100.0));
+    targetBalL_ = (balNorm > 0.0) ? (1.0 - balNorm) : 1.0;
+    targetBalR_ = (balNorm < 0.0) ? (1.0 + balNorm) : 1.0;
+
+    targetBassBlend_ = activeParams_.bassBlend / 100.0;
+    bassHarmAmt_ = (activeParams_.bassHarmonics / 100.0) * 0.28 * targetBassBlend_;
+    bassSatDrive_ = 1.0 + (activeParams_.bassSaturation / 100.0) * 2.8;
+
+    targetTubeBlend_ = activeParams_.tubeBlend / 100.0;
+    tubeOutLin_ = dbToLinear(activeParams_.tubeOutputDb);
+    double driveNorm = std::max(0.0, std::min(1.0, static_cast<double>(activeParams_.tubeDrive) / 100.0));
+    tubeActive_ = activeParams_.tubeEnabled && driveNorm > 0.005;
+    if (tubeActive_) {
+        double modeMul = 2.3;
+        switch (activeParams_.tubeMode) {
+            case 1: modeMul = 3.2; break;
+            case 2: modeMul = 1.7; break;
+            case 3: modeMul = 2.7; break;
+            case 4: modeMul = 4.5; break;
+            default: modeMul = 2.3; break;
+        }
+        tubeK_ = 1.0 + driveNorm * modeMul;
+        double evenRatio = std::max(0.0, std::min(1.0, static_cast<double>(activeParams_.tubeOddEvenMix) / 100.0));
+        tubeEvenCoeff_ = evenRatio * 0.65;
+        double clampedBias = std::max(-0.35, std::min(0.35, static_cast<double>(activeParams_.tubeBias)));
+        tubeBiasedZero_ = clampedBias * 0.35 * driveNorm;
+        double zeroSym = std::tanh(tubeK_ * tubeBiasedZero_) / tubeK_;
+        double zeroAsym = std::tanh(tubeK_ * 1.15 * tubeBiasedZero_) / tubeK_;
+        tubeDcOffset_ = zeroSym * (1.0 - tubeEvenCoeff_) + zeroAsym * tubeEvenCoeff_;
+        tubeMakeup_ = 1.0 + 0.14 * driveNorm;
+    }
+
+    const bool uhqActive = activeParams_.uhqEnabled && activeParams_.uhqMode > 0 && activeParams_.uhqAmount > 1.0f;
+    targetUhqAmt_ = uhqActive ? (activeParams_.uhqAmount / 100.0) : 0.0;
+    uhqModeGain_ = (activeParams_.uhqMode == 3) ? 0.34 : (activeParams_.uhqMode == 2 ? 0.25 : 0.17);
+    uhqAttackCoeff_ = std::exp(-1.0 / std::max(1.0, sr * 0.008));
+    uhqReleaseCoeff_ = std::exp(-1.0 / std::max(1.0, sr * 0.095));
+
+    targetWidthMul_ = 0.55 + (activeParams_.spatialWidth / 100.0) * 0.90;
+    dialogBoost_ = 1.0 + ((activeParams_.spatialDialog - 50.0) / 100.0) * 0.16;
+    crossfeedAmt_ = (activeParams_.spatialCrossfeed / 100.0) * 0.19;
+    targetSpatialBlend_ = activeParams_.spatialBlend / 100.0;
+    subSepMix_ = activeParams_.theaterSubSeparation / 100.0;
+    instClarityNorm_ = activeParams_.instrumentClarity / 100.0;
+    heightAmbMix_ = (activeParams_.spatialHeight / 100.0) * (activeParams_.spatialMode == 2 ? 0.11 : 0.075);
+    crossDelaySamples_ = std::max(4, std::min(kCrossfeedDelayMax - 1, static_cast<int>(sr * 0.00028)));
+    haasDelayL_ = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0085)));
+    haasDelayR_ = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0117)));
+    transFastAtk_ = std::exp(-1.0 / std::max(1.0, sr * 0.002));
+    transFastRel_ = std::exp(-1.0 / std::max(1.0, sr * 0.024));
+    transSlowC_ = std::exp(-1.0 / std::max(1.0, sr * 0.085));
+    deHissAtk_ = std::exp(-1.0 / std::max(1.0, sr * 0.002));
+    deHissRel_ = std::exp(-1.0 / std::max(1.0, sr * 0.055));
+    deHissAlphaMin_ = 1.0 - std::exp((-2.0 * kPi * 6400.0) / std::max(8000.0, sr));
+
+    revRoom_ = 0.70f + (activeParams_.reverbRoomSize / 100.0f) * 0.265f;
+    revDamp_ = 0.10f + (activeParams_.reverbDamping / 100.0f) * 0.58f;
+    targetRevMix_ = (activeParams_.reverbEnabled ? std::max(0.0, std::min(0.65, activeParams_.reverbMix / 100.0)) : 0.0);
+    preDelaySamples_ = std::max(1, std::min(kPreDelayMax - 1, static_cast<int>(activeParams_.reverbPreDelayMs * 0.001f * sr)));
+
+    compThresh_ = activeParams_.compThresholdDb;
+    compRatio_ = std::max(1.0, static_cast<double>(activeParams_.compRatio));
+    compKnee_ = std::max(0.5, static_cast<double>(activeParams_.compKneeDb));
+    compMakeup_ = dbToLinear(activeParams_.compMakeupDb);
+    compAttackCoeff_ = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compAttackMs * 0.001));
+    compReleaseCoeff_ = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compReleaseMs * 0.001));
+    mbLowRel_ = std::exp(-1.0 / std::max(1.0, sr * 0.190));
+    mbMidRel_ = std::exp(-1.0 / std::max(1.0, sr * 0.120));
+    mbHiRel_ = std::exp(-1.0 / std::max(1.0, sr * 0.075));
+
+    limCeiling_ = dbToLinear(activeParams_.limiterCeilingDb);
+    limAtkCoeff_ = std::exp(-1.0 / std::max(1.0, sr * 0.0004));
+    limRelCoeff_ = std::exp(-1.0 / std::max(1.0, sr * activeParams_.limiterReleaseMs * 0.001));
+
+    hasToneMacro_ = std::abs(activeParams_.bassTrebleBalance) > 1.0f;
+    hasVoiceMacro_ = std::abs(activeParams_.voiceInstrumentBalance) > 1.0f;
+    hasLoudness_ = activeParams_.adaptLoudnessEnabled && lastLoudnessContourKey_ > 0.02f;
+    hasAdaptTarget_ = activeParams_.hearingEnabled && activeParams_.adaptTargetMode != 1;
 }
 
 void DspEngine::processFloatInterleaved(float* data, int frameCount, int channels) {
     if (!data || frameCount <= 0) return;
     if (paramsDirty_.load(std::memory_order_acquire)) {
         rebuildCoefficients();
-    } else {
+    } else if (activeParams_.adaptLoudnessEnabled) {
         rebuildLoudnessCoefficients();
     }
 
     const bool bypass = activeParams_.masterBypass;
-    const double targetInGain = bypass ? 1.0 : dbToLinear(activeParams_.inputGainDb);
-    const double targetOutGain = bypass ? 1.0 : dbToLinear(activeParams_.outputGainDb);
-    const double sr = static_cast<double>(sampleRate_);
+    const bool telemetryOn = telemetryEnabled_.load(std::memory_order_relaxed);
+    if (bypass && !telemetryOn) {
+        return;
+    }
 
-    // Equal-power L/R Balance
-    double balNorm = bypass ? 0.0 : std::max(-1.0, std::min(1.0, static_cast<double>(activeParams_.stereoBalance) / 100.0));
-    const double targetBalL = (balNorm > 0.0) ? (1.0 - balNorm) : 1.0;
-    const double targetBalR = (balNorm < 0.0) ? (1.0 + balNorm) : 1.0;
-
-    // Precomputed stage constants
-    const double targetBassBlend = activeParams_.bassBlend / 100.0;
-    const double bassHarmAmt = (activeParams_.bassHarmonics / 100.0) * 0.28 * targetBassBlend;
-    const double bassSatDrive = 1.0 + (activeParams_.bassSaturation / 100.0) * 2.8;
-
-    const double targetTubeBlend = activeParams_.tubeBlend / 100.0;
-    const double tubeOutLin = dbToLinear(activeParams_.tubeOutputDb);
-
-    // UHQ Upscaler constants (clean 2x-oversampled air without aliasing grain)
-    const bool uhqActive = activeParams_.uhqEnabled && activeParams_.uhqMode > 0 && activeParams_.uhqAmount > 1.0f;
-    const double targetUhqAmt = uhqActive ? (activeParams_.uhqAmount / 100.0) : 0.0;
-    const double uhqModeGain = (activeParams_.uhqMode == 3) ? 0.34 : (activeParams_.uhqMode == 2 ? 0.25 : 0.17);
-    const double uhqAttackCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.008));
-    const double uhqReleaseCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.095));
-
-    // Atmos-style Spatial, Instrument Transient & De-Hiss constants
-    const double targetWidthMul = 0.55 + (activeParams_.spatialWidth / 100.0) * 0.90; // 0.55 .. 1.45
-    const double dialogBoost = 1.0 + ((activeParams_.spatialDialog - 50.0) / 100.0) * 0.16;
-    const double crossfeedAmt = (activeParams_.spatialCrossfeed / 100.0) * 0.19;
-    const double targetSpatialBlend = activeParams_.spatialBlend / 100.0;
-    const double subSepMix = activeParams_.theaterSubSeparation / 100.0;
-    const double instClarityNorm = activeParams_.instrumentClarity / 100.0;
-    const double heightAmbMix = (activeParams_.spatialHeight / 100.0) * (activeParams_.spatialMode == 2 ? 0.11 : 0.075);
-    const int crossDelaySamples = std::max(4, std::min(kCrossfeedDelayMax - 1, static_cast<int>(sr * 0.00028)));
-    const int haasDelayL = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0085)));
-    const int haasDelayR = std::max(32, std::min(kHaasDelayMax - 1, static_cast<int>(sr * 0.0117)));
-    const double transFastAtk = std::exp(-1.0 / std::max(1.0, sr * 0.002));
-    const double transFastRel = std::exp(-1.0 / std::max(1.0, sr * 0.024));
-    const double transSlowC = std::exp(-1.0 / std::max(1.0, sr * 0.085));
-    const double deHissAtk = std::exp(-1.0 / std::max(1.0, sr * 0.002));
-    const double deHissRel = std::exp(-1.0 / std::max(1.0, sr * 0.055));
-    const double deHissAlphaMin = 1.0 - std::exp((-2.0 * kPi * 6400.0) / std::max(8000.0, sr));
-
-    // Reverb constants
-    const float revRoom = 0.70f + (activeParams_.reverbRoomSize / 100.0f) * 0.265f;
-    const float revDamp = 0.10f + (activeParams_.reverbDamping / 100.0f) * 0.58f;
-    const double targetRevMix = (activeParams_.reverbEnabled ? std::max(0.0, std::min(0.65, activeParams_.reverbMix / 100.0)) : 0.0);
-    const int preDelaySamples = std::max(1, std::min(kPreDelayMax - 1, static_cast<int>(activeParams_.reverbPreDelayMs * 0.001f * sr)));
-
-    // Dynamics constants
-    const double compThresh = activeParams_.compThresholdDb;
-    const double compRatio = std::max(1.0, static_cast<double>(activeParams_.compRatio));
-    const double compKnee = std::max(0.5, static_cast<double>(activeParams_.compKneeDb));
-    const double compMakeup = dbToLinear(activeParams_.compMakeupDb);
-    const double compAttackCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compAttackMs * 0.001));
-    const double compReleaseCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.compReleaseMs * 0.001));
-    const double mbLowRel = std::exp(-1.0 / std::max(1.0, sr * 0.190));
-    const double mbMidRel = std::exp(-1.0 / std::max(1.0, sr * 0.120));
-    const double mbHiRel = std::exp(-1.0 / std::max(1.0, sr * 0.075));
-
-    // Lookahead True-Peak Limiter constants (smooth 0.4ms attack inside 2.5ms lookahead window)
-    const double limCeiling = dbToLinear(activeParams_.limiterCeilingDb);
-    const double limAtkCoeff = std::exp(-1.0 / std::max(1.0, sr * 0.0004));
-    const double limRelCoeff = std::exp(-1.0 / std::max(1.0, sr * activeParams_.limiterReleaseMs * 0.001));
-
-    const bool hasToneMacro = std::abs(activeParams_.bassTrebleBalance) > 1.0f;
-    const bool hasVoiceMacro = std::abs(activeParams_.voiceInstrumentBalance) > 1.0f;
-    const bool hasLoudness = activeParams_.adaptLoudnessEnabled && lastLoudnessContourKey_ > 0.02f;
-    const bool hasAdaptTarget = activeParams_.hearingEnabled && activeParams_.adaptTargetMode != 1;
+    const double targetInGain = targetInGain_;
+    const double targetOutGain = targetOutGain_;
+    const double targetBalL = targetBalL_;
+    const double targetBalR = targetBalR_;
+    const double targetBassBlend = targetBassBlend_;
+    const double bassHarmAmt = bassHarmAmt_;
+    const double bassSatDrive = bassSatDrive_;
+    const double targetTubeBlend = targetTubeBlend_;
+    const double tubeOutLin = tubeOutLin_;
+    const double targetUhqAmt = targetUhqAmt_;
+    const double uhqModeGain = uhqModeGain_;
+    const double uhqAttackCoeff = uhqAttackCoeff_;
+    const double uhqReleaseCoeff = uhqReleaseCoeff_;
+    const double targetWidthMul = targetWidthMul_;
+    const double dialogBoost = dialogBoost_;
+    const double crossfeedAmt = crossfeedAmt_;
+    const double targetSpatialBlend = targetSpatialBlend_;
+    const double subSepMix = subSepMix_;
+    const double instClarityNorm = instClarityNorm_;
+    const double heightAmbMix = heightAmbMix_;
+    const int crossDelaySamples = crossDelaySamples_;
+    const int haasDelayL = haasDelayL_;
+    const int haasDelayR = haasDelayR_;
+    const double transFastAtk = transFastAtk_;
+    const double transFastRel = transFastRel_;
+    const double transSlowC = transSlowC_;
+    const double deHissAtk = deHissAtk_;
+    const double deHissRel = deHissRel_;
+    const double deHissAlphaMin = deHissAlphaMin_;
+    const float revRoom = revRoom_;
+    const float revDamp = revDamp_;
+    const double targetRevMix = targetRevMix_;
+    const int preDelaySamples = preDelaySamples_;
+    const double compThresh = compThresh_;
+    const double compRatio = compRatio_;
+    const double compKnee = compKnee_;
+    const double compMakeup = compMakeup_;
+    const double compAttackCoeff = compAttackCoeff_;
+    const double compReleaseCoeff = compReleaseCoeff_;
+    const double mbLowRel = mbLowRel_;
+    const double mbMidRel = mbMidRel_;
+    const double mbHiRel = mbHiRel_;
+    const double limCeiling = limCeiling_;
+    const double limAtkCoeff = limAtkCoeff_;
+    const double limRelCoeff = limRelCoeff_;
+    const bool hasToneMacro = hasToneMacro_;
+    const bool hasVoiceMacro = hasVoiceMacro_;
+    const bool hasLoudness = hasLoudness_;
+    const bool hasAdaptTarget = hasAdaptTarget_;
 
     double blockPeak = 0.0;
     double blockSumSq = 0.0;
@@ -569,6 +643,29 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     double blockSumLL = 0.0;
     double blockSumRR = 0.0;
     double maxGrDb = 0.0;
+
+    if (bypass) {
+        for (int i = 0; i < frameCount; ++i) {
+            double l = sanitizeDouble(static_cast<double>(data[i * channels]));
+            double r = (channels > 1) ? sanitizeDouble(static_cast<double>(data[i * channels + 1])) : l;
+            double p = std::max(std::abs(l), std::abs(r));
+            if (p > blockPeak) blockPeak = p;
+            double mono = 0.5 * (l + r);
+            blockSumSq += mono * mono;
+            blockSumLR += l * r;
+            blockSumLL += l * l;
+            blockSumRR += r * r;
+            pushFftSample(static_cast<float>(mono));
+        }
+        double rms = std::sqrt(blockSumSq / std::max(1, frameCount));
+        meterPeakDb_.store(static_cast<float>(linearToDb(blockPeak)), std::memory_order_relaxed);
+        meterRmsDb_.store(static_cast<float>(linearToDb(rms)), std::memory_order_relaxed);
+        meterGainReductionDb_.store(0.0f, std::memory_order_relaxed);
+        double denom = std::sqrt(std::max(1e-12, blockSumLL * blockSumRR));
+        float corr = static_cast<float>(std::max(-1.0, std::min(1.0, blockSumLR / denom)));
+        meterStereoCorr_.store(corr, std::memory_order_relaxed);
+        return;
+    }
 
     for (int i = 0; i < frameCount; ++i) {
         double l = sanitizeDouble(static_cast<double>(data[i * channels]));
@@ -674,18 +771,18 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
             }
 
             // 5. 2x Oversampled Tube Amp Pro Stage (level-matched triode/pentode warmth)
-            if (activeParams_.tubeEnabled && activeParams_.tubeDrive > 0.5f && smoothTubeBlend_ > 0.01) {
+            if (tubeActive_ && smoothTubeBlend_ > 0.01) {
                 double midL = 0.5 * (prevTubeL_ + l);
                 double midR = 0.5 * (prevTubeR_ + r);
                 prevTubeL_ = l;
                 prevTubeR_ = r;
 
-                double s1L = tubeWaveshape(midL, activeParams_.tubeMode, activeParams_.tubeDrive, activeParams_.tubeBias, activeParams_.tubeOddEvenMix);
-                double s2L = tubeWaveshape(l, activeParams_.tubeMode, activeParams_.tubeDrive, activeParams_.tubeBias, activeParams_.tubeOddEvenMix);
+                double s1L = tubeWaveshapeFast(midL, tubeK_, tubeEvenCoeff_, tubeBiasedZero_, tubeDcOffset_, tubeMakeup_);
+                double s2L = tubeWaveshapeFast(l, tubeK_, tubeEvenCoeff_, tubeBiasedZero_, tubeDcOffset_, tubeMakeup_);
                 double satL = 0.5 * (s1L + s2L) * tubeOutLin;
 
-                double s1R = tubeWaveshape(midR, activeParams_.tubeMode, activeParams_.tubeDrive, activeParams_.tubeBias, activeParams_.tubeOddEvenMix);
-                double s2R = tubeWaveshape(r, activeParams_.tubeMode, activeParams_.tubeDrive, activeParams_.tubeBias, activeParams_.tubeOddEvenMix);
+                double s1R = tubeWaveshapeFast(midR, tubeK_, tubeEvenCoeff_, tubeBiasedZero_, tubeDcOffset_, tubeMakeup_);
+                double s2R = tubeWaveshapeFast(r, tubeK_, tubeEvenCoeff_, tubeBiasedZero_, tubeDcOffset_, tubeMakeup_);
                 double satR = 0.5 * (s1R + s2R) * tubeOutLin;
 
                 double dcL = sanitizeDouble(satL - dcX1L_ + 0.995 * dcY1L_);
@@ -865,7 +962,9 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
             r *= smoothBalR_;
 
             // 9. Phase-Aligned 3-Band LR4 Multiband Mastering Compressor OR Broadband Soft-Knee
+            // Control-rate log10/pow evaluation (1/8 sample rate = 6kHz @ 48kHz) cuts transcendental CPU by 87.5%
             if (activeParams_.compressorEnabled && compRatio > 1.01) {
+                const bool evalGainCtrl = ((compCtrlCounter_++ & 7) == 0);
                 if (activeParams_.multibandEnabled) {
                     double loL = l, loR = r;
                     mbLowLp1_.processStereo(loL, loR);
@@ -903,27 +1002,32 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
                     mbEnvHigh_ = (dHi > mbEnvHigh_) ? (compAttackCoeff * mbEnvHigh_ + (1.0 - compAttackCoeff) * dHi)
                                                       : (mbHiRel * mbEnvHigh_ + (1.0 - mbHiRel) * dHi);
 
-                    // Musical band-specific thresholds keep vocal & instrument HF decay open without pumping noise floor
-                    double grLo = softKneeGainRedDb(linearToDb(mbEnvLow_), compThresh - 1.5, compRatio, compKnee);
-                    double grMid = softKneeGainRedDb(linearToDb(mbEnvMid_), compThresh + 1.5, std::max(1.2, compRatio * 0.85), compKnee);
-                    double grHi = softKneeGainRedDb(linearToDb(mbEnvHigh_), compThresh - 0.8, std::max(1.25, compRatio * 0.92), compKnee);
+                    if (evalGainCtrl) {
+                        double grLo = softKneeGainRedDb(linearToDb(mbEnvLow_), compThresh - 1.5, compRatio, compKnee);
+                        double grMid = softKneeGainRedDb(linearToDb(mbEnvMid_), compThresh + 1.5, std::max(1.2, compRatio * 0.85), compKnee);
+                        double grHi = softKneeGainRedDb(linearToDb(mbEnvHigh_), compThresh - 0.8, std::max(1.25, compRatio * 0.92), compKnee);
 
-                    double gLo = dbToLinear(-grLo);
-                    double gMid = dbToLinear(-grMid);
-                    double gHi = dbToLinear(-grHi);
+                        mbGainLow_ = dbToLinear(-grLo);
+                        mbGainMid_ = dbToLinear(-grMid);
+                        mbGainHigh_ = dbToLinear(-grHi);
+                        lastMaxGrDb_ = std::max(grLo, std::max(grMid, grHi));
+                    }
+                    if (lastMaxGrDb_ > maxGrDb) maxGrDb = lastMaxGrDb_;
 
-                    maxGrDb = std::max(maxGrDb, std::max(grLo, std::max(grMid, grHi)));
-                    l = (loL * gLo + midL * gMid + hiL * gHi) * compMakeup;
-                    r = (loR * gLo + midR * gMid + hiR * gHi) * compMakeup;
+                    l = (loL * mbGainLow_ + midL * mbGainMid_ + hiL * mbGainHigh_) * compMakeup;
+                    r = (loR * mbGainLow_ + midR * mbGainMid_ + hiR * mbGainHigh_) * compMakeup;
                 } else {
                     double det = std::max(std::abs(l), std::abs(r));
                     double coeff = (det > compEnv_) ? compAttackCoeff : compReleaseCoeff;
                     compEnv_ = sanitizeDouble(coeff * compEnv_ + (1.0 - coeff) * det);
-                    double gainRedDb = softKneeGainRedDb(linearToDb(compEnv_), compThresh, compRatio, compKnee);
-                    maxGrDb = std::max(maxGrDb, gainRedDb);
-                    double compGain = dbToLinear(-gainRedDb) * compMakeup;
-                    l *= compGain;
-                    r *= compGain;
+                    if (evalGainCtrl) {
+                        double gainRedDb = softKneeGainRedDb(linearToDb(compEnv_), compThresh, compRatio, compKnee);
+                        compGainSmooth_ = dbToLinear(-gainRedDb) * compMakeup;
+                        lastMaxGrDb_ = gainRedDb;
+                    }
+                    if (lastMaxGrDb_ > maxGrDb) maxGrDb = lastMaxGrDb_;
+                    l *= compGainSmooth_;
+                    r *= compGainSmooth_;
                 }
             }
 
@@ -970,15 +1074,17 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
             data[i * channels + 1] = static_cast<float>(r);
         }
 
-        double p = std::max(std::abs(l), std::abs(r));
-        if (p > blockPeak) blockPeak = p;
-        double mono = 0.5 * (l + r);
-        blockSumSq += mono * mono;
-        blockSumLR += l * r;
-        blockSumLL += l * l;
-        blockSumRR += r * r;
+        if (telemetryOn) {
+            double p = std::max(std::abs(l), std::abs(r));
+            if (p > blockPeak) blockPeak = p;
+            double mono = 0.5 * (l + r);
+            blockSumSq += mono * mono;
+            blockSumLR += l * r;
+            blockSumLL += l * l;
+            blockSumRR += r * r;
 
-        pushFftSample(static_cast<float>(mono));
+            pushFftSample(static_cast<float>(mono));
+        }
     }
 
     // Periodically flush tiny denormals inside biquad states to keep CPU flat under -ffast-math
@@ -1036,18 +1142,27 @@ void DspEngine::processFloatInterleaved(float* data, int frameCount, int channel
     mbLowAlignHp1_.sanitizeState();
     mbLowAlignHp2_.sanitizeState();
 
-    double rms = std::sqrt(blockSumSq / std::max(1, frameCount));
-    meterPeakDb_.store(static_cast<float>(linearToDb(blockPeak)), std::memory_order_relaxed);
-    meterRmsDb_.store(static_cast<float>(linearToDb(rms)), std::memory_order_relaxed);
-    meterGainReductionDb_.store(static_cast<float>(maxGrDb), std::memory_order_relaxed);
+    if (telemetryOn) {
+        double rms = std::sqrt(blockSumSq / std::max(1, frameCount));
+        meterPeakDb_.store(static_cast<float>(linearToDb(blockPeak)), std::memory_order_relaxed);
+        meterRmsDb_.store(static_cast<float>(linearToDb(rms)), std::memory_order_relaxed);
+        meterGainReductionDb_.store(static_cast<float>(maxGrDb), std::memory_order_relaxed);
 
-    double denom = std::sqrt(std::max(1e-12, blockSumLL * blockSumRR));
-    float corr = static_cast<float>(std::max(-1.0, std::min(1.0, blockSumLR / denom)));
-    meterStereoCorr_.store(corr, std::memory_order_relaxed);
+        double denom = std::sqrt(std::max(1e-12, blockSumLL * blockSumRR));
+        float corr = static_cast<float>(std::max(-1.0, std::min(1.0, blockSumLR / denom)));
+        meterStereoCorr_.store(corr, std::memory_order_relaxed);
+    }
 }
 
 void DspEngine::processInt16Interleaved(int16_t* data, int frameCount, int channels) {
     if (!data || frameCount <= 0) return;
+    if (paramsDirty_.load(std::memory_order_acquire)) {
+        rebuildCoefficients();
+    }
+    if (activeParams_.masterBypass && !telemetryEnabled_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
     constexpr int kChunkFrames = 512;
     float tmp[kChunkFrames * 2];
 
@@ -1062,12 +1177,14 @@ void DspEngine::processInt16Interleaved(int16_t* data, int frameCount, int chann
 
         processFloatInterleaved(tmp, chunk, channels);
 
-        for (int i = 0; i < samples; ++i) {
-            prngState_ = prngState_ * 1664525u + 1013904223u;
-            float r1 = static_cast<float>(prngState_ >> 16) * (1.0f / 65536.0f) - 0.5f;
-            float scaled = sanitizeFloat(tmp[i]) * 32767.0f + r1 * 0.5f;
-            int val = static_cast<int>(std::lrintf(scaled));
-            data[offset + i] = static_cast<int16_t>(std::max(-32768, std::min(32767, val)));
+        if (!activeParams_.masterBypass) {
+            for (int i = 0; i < samples; ++i) {
+                prngState_ = prngState_ * 1664525u + 1013904223u;
+                float r1 = static_cast<float>(prngState_ >> 16) * (1.0f / 65536.0f) - 0.5f;
+                float scaled = sanitizeFloat(tmp[i]) * 32767.0f + r1 * 0.5f;
+                int val = static_cast<int>(std::lrintf(scaled));
+                data[offset + i] = static_cast<int16_t>(std::max(-32768, std::min(32767, val)));
+            }
         }
 
         offset += samples;
@@ -1105,13 +1222,12 @@ void DspEngine::computeSpectrumBins() {
     }
 
     for (int len = 2; len <= kFftSize; len <<= 1) {
-        double ang = -2.0 * kPi / len;
-        float wlenRe = static_cast<float>(std::cos(ang));
-        float wlenIm = static_cast<float>(std::sin(ang));
+        int half = len >> 1;
+        int stride = kFftSize / len;
         for (int i = 0; i < kFftSize; i += len) {
-            float wRe = 1.0f, wIm = 0.0f;
-            int half = len >> 1;
             for (int k = 0; k < half; ++k) {
+                float wRe = fftTwiddleRe_[k * stride];
+                float wIm = fftTwiddleIm_[k * stride];
                 float uRe = re[i + k];
                 float uIm = im[i + k];
                 float vRe = re[i + k + half] * wRe - im[i + k + half] * wIm;
@@ -1120,29 +1236,21 @@ void DspEngine::computeSpectrumBins() {
                 im[i + k] = uIm + vIm;
                 re[i + k + half] = uRe - vRe;
                 im[i + k + half] = uIm - vIm;
-                float nextWRe = wRe * wlenRe - wIm * wlenIm;
-                wIm = wRe * wlenIm + wIm * wlenRe;
-                wRe = nextWRe;
             }
         }
     }
 
-    int halfBins = kFftSize / 2;
-    float binHz = static_cast<float>(sampleRate_) / static_cast<float>(kFftSize);
     for (int b = 0; b < kSpectrumBins; ++b) {
-        float t0 = static_cast<float>(b) / kSpectrumBins;
-        float t1 = static_cast<float>(b + 1) / kSpectrumBins;
-        float f0 = 35.0f * std::pow(18000.0f / 35.0f, t0);
-        float f1 = 35.0f * std::pow(18000.0f / 35.0f, t1);
-        int k0 = std::max(1, std::min(halfBins - 1, static_cast<int>(f0 / binHz)));
-        int k1 = std::max(k0, std::min(halfBins - 1, static_cast<int>(f1 / binHz)));
+        int k0 = specK0_[b];
+        int k1 = specK1_[b];
 
-        float maxMag = 0.0f;
+        float maxMagSq = 0.0f;
         for (int k = k0; k <= k1; ++k) {
-            float mag = std::sqrt(re[k] * re[k] + im[k] * im[k]) / (kFftSize * 0.25f);
-            if (mag > maxMag) maxMag = mag;
+            float magSq = re[k] * re[k] + im[k] * im[k];
+            if (magSq > maxMagSq) maxMagSq = magSq;
         }
-        float db = 20.0f * std::log10(std::max(1e-5f, maxMag));
+        float mag = std::sqrt(maxMagSq) / (kFftSize * 0.25f);
+        float db = 20.0f * std::log10(std::max(1e-5f, mag));
         float norm = std::max(0.0f, std::min(1.0f, (db + 64.0f) / 64.0f));
         float prev = spectrumBins_[b].load(std::memory_order_relaxed);
         float smoothed = (norm > prev) ? (0.65f * norm + 0.35f * prev) : (0.22f * norm + 0.78f * prev);

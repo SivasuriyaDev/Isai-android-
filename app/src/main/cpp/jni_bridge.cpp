@@ -46,6 +46,15 @@ Java_com_example_audio_NativeDspBridge_nativeSetVolumeFraction(
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_audio_NativeDspBridge_nativeSetTelemetryEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/, jlong handle, jboolean enabled) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        engine->setTelemetryEnabled(enabled == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_audio_NativeDspBridge_nativeUpdateParams(
         JNIEnv* env,
         jobject /*thiz*/,

@@ -54,12 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -96,11 +97,11 @@ fun FullScreenPlayerDialog(
     onOpenDspStudio: () -> Unit,
     onOpenArtist: (String) -> Unit
 ) {
-    val playback by viewModel.playbackState.collectAsState()
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    val offlineMap by viewModel.offlineTracksMap.collectAsState()
-    val dspState by viewModel.dspState.collectAsState()
-    val deviceVolume by viewModel.deviceVolume.collectAsState()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val deviceVolume by viewModel.deviceVolume.collectAsStateWithLifecycle()
 
     val song = playback.currentSong
     if (song == null) {
@@ -111,14 +112,6 @@ fun FullScreenPlayerDialog(
     val isLiked = likedSongs.any { it.id == song.id }
     val isOffline = offlineMap.containsKey(viewModel.repository.offlineManager.buildTrackKey(song))
     var showQueue by remember { mutableStateOf(false) }
-
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
-
-    val durationMs = playback.durationMs.coerceAtLeast(1000L)
-    val liveFraction = (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    val displayFraction = if (isScrubbing) scrubFraction else liveFraction
-    val displayPosMs = if (isScrubbing) (scrubFraction * durationMs).toLong() else playback.positionMs
 
     val artScale by animateFloatAsState(
         targetValue = if (playback.isPlaying) 1f else 0.93f,
@@ -369,39 +362,12 @@ fun FullScreenPlayerDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Progress Slider + Timestamps
-                Slider(
-                    value = displayFraction,
-                    onValueChange = {
-                        isScrubbing = true
-                        scrubFraction = it
-                    },
-                    onValueChangeFinished = {
-                        viewModel.playback.seekTo((scrubFraction * durationMs).toLong())
-                        isScrubbing = false
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = TextPrimary,
-                        activeTrackColor = TextPrimary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                    ),
-                    modifier = Modifier.fillMaxWidth().testTag("player_seek_slider")
+                // Progress Slider + Timestamps (isolated recomposition scope)
+                PlayerSeekSection(
+                    positionFlow = viewModel.playbackPositionMs,
+                    durationMs = playback.durationMs,
+                    onSeek = { viewModel.playback.seekTo(it) }
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = TamilMatching.formatDurationMs(displayPosMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                    Text(
-                        text = TamilMatching.formatDurationMs(durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
 
                 playback.playbackError?.let { err ->
                     Spacer(Modifier.height(4.dp))
@@ -578,5 +544,54 @@ fun FullScreenPlayerDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerSeekSection(
+    positionFlow: StateFlow<Long>,
+    durationMs: Long,
+    onSeek: (Long) -> Unit
+) {
+    val positionMs by positionFlow.collectAsStateWithLifecycle()
+    val safeDurationMs = durationMs.coerceAtLeast(1000L)
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val liveFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    val displayFraction = if (isScrubbing) scrubFraction else liveFraction
+    val displayPosMs = if (isScrubbing) (scrubFraction * safeDurationMs).toLong() else positionMs
+
+    Slider(
+        value = displayFraction,
+        onValueChange = {
+            isScrubbing = true
+            scrubFraction = it
+        },
+        onValueChangeFinished = {
+            onSeek((scrubFraction * safeDurationMs).toLong())
+            isScrubbing = false
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = TextPrimary,
+            activeTrackColor = TextPrimary,
+            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("player_seek_slider")
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = TamilMatching.formatDurationMs(displayPosMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary
+        )
+        Text(
+            text = TamilMatching.formatDurationMs(safeDurationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary
+        )
     }
 }

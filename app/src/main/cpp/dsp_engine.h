@@ -169,6 +169,7 @@ public:
     void resetState();
     void updateParams(const DspParams& nextParams);
     void setDeviceVolumeFraction(float volumeFraction);
+    void setTelemetryEnabled(bool enabled);
 
     // Interleaved float PCM processing (in-place)
     void processFloatInterleaved(float* data, int frameCount, int channels);
@@ -194,6 +195,7 @@ private:
     DspParams activeParams_;
     DspParams pendingParams_;
     std::atomic<bool> paramsDirty_{true};
+    std::atomic<bool> telemetryEnabled_{false};
     std::atomic<float> liveVolumeFraction_{0.7f};
     std::atomic_flag paramWriteLock_ = ATOMIC_FLAG_INIT;
 
@@ -315,6 +317,71 @@ private:
     int limIdx_ = 0;
     int limLookaheadSamples_ = 144;
 
+    // Control-rate compressor gain interpolation state
+    int compCtrlCounter_ = 0;
+    double mbGainLow_ = 1.0;
+    double mbGainMid_ = 1.0;
+    double mbGainHigh_ = 1.0;
+    double compGainSmooth_ = 1.0;
+    double lastMaxGrDb_ = 0.0;
+
+    // Cached stage constants (computed in rebuildCoefficients / rebuildLoudnessCoefficients)
+    double targetInGain_ = 1.0;
+    double targetOutGain_ = 1.0;
+    double targetBalL_ = 1.0;
+    double targetBalR_ = 1.0;
+    double targetBassBlend_ = 0.75;
+    double bassHarmAmt_ = 0.0;
+    double bassSatDrive_ = 1.0;
+    double targetTubeBlend_ = 0.65;
+    double tubeOutLin_ = 1.0;
+    bool tubeActive_ = false;
+    double tubeK_ = 1.0;
+    double tubeEvenCoeff_ = 0.0;
+    double tubeBiasedZero_ = 0.0;
+    double tubeDcOffset_ = 0.0;
+    double tubeMakeup_ = 1.0;
+    double targetUhqAmt_ = 0.48;
+    double uhqModeGain_ = 0.25;
+    double uhqAttackCoeff_ = 0.99;
+    double uhqReleaseCoeff_ = 0.999;
+    double targetWidthMul_ = 1.15;
+    double dialogBoost_ = 1.0;
+    double crossfeedAmt_ = 0.0;
+    double targetSpatialBlend_ = 0.78;
+    double subSepMix_ = 0.78;
+    double instClarityNorm_ = 0.74;
+    double heightAmbMix_ = 0.05;
+    int crossDelaySamples_ = 14;
+    int haasDelayL_ = 408;
+    int haasDelayR_ = 561;
+    double transFastAtk_ = 0.99;
+    double transFastRel_ = 0.999;
+    double transSlowC_ = 0.999;
+    double deHissAtk_ = 0.99;
+    double deHissRel_ = 0.999;
+    double deHissAlphaMin_ = 0.5;
+    float revRoom_ = 0.77f;
+    float revDamp_ = 0.46f;
+    double targetRevMix_ = 0.0;
+    int preDelaySamples_ = 384;
+    double compThresh_ = -18.0;
+    double compRatio_ = 2.0;
+    double compKnee_ = 10.0;
+    double compMakeup_ = 1.188;
+    double compAttackCoeff_ = 0.99;
+    double compReleaseCoeff_ = 0.999;
+    double mbLowRel_ = 0.999;
+    double mbMidRel_ = 0.999;
+    double mbHiRel_ = 0.999;
+    double limCeiling_ = 0.944;
+    double limAtkCoeff_ = 0.95;
+    double limRelCoeff_ = 0.999;
+    bool hasToneMacro_ = false;
+    bool hasVoiceMacro_ = false;
+    bool hasLoudness_ = false;
+    bool hasAdaptTarget_ = false;
+
     // Smoothed parameters (eliminates zipper noise & clicks on live slider drags)
     double smoothInGain_ = 1.0;
     double smoothOutGain_ = 1.0;
@@ -327,9 +394,13 @@ private:
     double smoothReverbMix_ = 0.0;
     double smoothUhqAmt_ = 0.48;
 
-    // Real-time FFT & Metering
+    // Real-time FFT & Metering (precomputed twiddles + bin mapping)
     std::array<float, kFftSize> fftRing_{};
     std::array<float, kFftSize> fftWindow_{};
+    std::array<float, kFftSize / 2> fftTwiddleRe_{};
+    std::array<float, kFftSize / 2> fftTwiddleIm_{};
+    std::array<int, kSpectrumBins> specK0_{};
+    std::array<int, kSpectrumBins> specK1_{};
     int fftWriteIdx_ = 0;
     int fftHopCounter_ = 0;
     uint32_t prngState_ = 0x9E3779B9u;

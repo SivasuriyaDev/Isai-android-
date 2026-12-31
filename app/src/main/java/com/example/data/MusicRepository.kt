@@ -73,6 +73,8 @@ class MusicRepository(
     companion object {
         private const val JIOSAAVN_LINK_TTL_MS = 30L * 24 * 3600_000L // 30 days
         private const val GAANA_LINK_TTL_MS = 24L * 3600_000L // 24 hours (auto-refreshes via seokey on error)
+        private const val DAILY_FEED_CACHE_ID = "daily-feed-cache"
+        private const val DAILY_FEED_TTL_MS = 6L * 3600_000L // 6 hours
     }
 
     private val _resolvedArtworkMap = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -109,6 +111,16 @@ class MusicRepository(
                     if (seededReady.isNotEmpty()) {
                         _resolvedReadyKeys.value = seededReady
                     }
+                }
+                val dailyCached = dao.getCachedPlaylist(DAILY_FEED_CACHE_ID)?.toPlaylist()
+                if (dailyCached != null && dailyCached.songs.isNotEmpty()) {
+                    val enriched = dailyCached.songs.map { applySavedCache(it) }
+                    _songPool.value = enriched
+                    val built = TamilCatalogData.buildDailyPlaylistsBundle(enriched)
+                    _autoPlaylists.value = built
+                    _featuredSongs.value = TamilMatching.deduplicateSongs(
+                        built.first().songs + TamilCatalogData.FALLBACK_TAMIL_TRACKS
+                    ).take(28)
                 }
             }
             refreshDailyPlaylists(force = false)
@@ -195,6 +207,17 @@ class MusicRepository(
 
     suspend fun refreshDailyPlaylists(force: Boolean = true) {
         if (_isRefreshingFeed.value && !force) return
+        if (!force) {
+            val cachedEntity = runCatching { dao.getCachedPlaylist(DAILY_FEED_CACHE_ID) }.getOrNull()
+            if (cachedEntity != null &&
+                (System.currentTimeMillis() - cachedEntity.cachedAt) < DAILY_FEED_TTL_MS
+            ) {
+                val cachedPl = runCatching { cachedEntity.toPlaylist() }.getOrNull()
+                if (cachedPl != null && cachedPl.songs.isNotEmpty()) {
+                    return
+                }
+            }
+        }
         _isRefreshingFeed.value = true
         try {
             val seedDirIds = listOf(
@@ -233,6 +256,18 @@ class MusicRepository(
                 _featuredSongs.value = TamilMatching.deduplicateSongs(
                     jioHot + built.first().songs + TamilCatalogData.FALLBACK_TAMIL_TRACKS
                 ).take(28)
+                runCatching {
+                    val cachePl = Playlist(
+                        id = DAILY_FEED_CACHE_ID,
+                        name = "Daily Cache",
+                        description = "Cached daily Tamil feed",
+                        coverUrl = built.firstOrNull()?.coverUrl,
+                        accentColor = 0xFF1DB954L,
+                        isAuto = true,
+                        songs = combined.take(120)
+                    )
+                    dao.upsertCachedPlaylist(CachedPlaylistEntity.fromPlaylist(cachePl))
+                }
             }
         } catch (_: Throwable) {
             // Keep rich fallback bundle on offline launch
@@ -508,7 +543,7 @@ class MusicRepository(
                     category = detectedCategory
                 )
                 dao.upsertPlaylist(CustomPlaylistEntity.fromPlaylist(playlist))
-                hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 60, playlistId = playlist.id)
+                hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 12, playlistId = playlist.id)
                 return playlist
             }
         }

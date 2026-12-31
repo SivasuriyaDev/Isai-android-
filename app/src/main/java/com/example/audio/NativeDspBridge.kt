@@ -13,6 +13,12 @@ object NativeDspBridge {
     @Volatile
     private var nativeHandle: Long = 0L
 
+    @Volatile
+    private var masterBypass: Boolean = false
+
+    @Volatile
+    private var telemetryEnabled: Boolean = false
+
     private fun ensureHandle(): Long {
         if (!loaded) return 0L
         var h = nativeHandle
@@ -29,6 +35,16 @@ object NativeDspBridge {
     }
 
     fun isAvailable(): Boolean = loaded && ensureHandle() != 0L
+
+    fun shouldProcessAudio(): Boolean = isAvailable() && (!masterBypass || telemetryEnabled)
+
+    fun setTelemetryEnabled(enabled: Boolean) {
+        telemetryEnabled = enabled
+        val h = ensureHandle()
+        if (h != 0L) {
+            nativeSetTelemetryEnabled(h, enabled)
+        }
+    }
 
     fun configure(sampleRate: Int, channelCount: Int) {
         val h = ensureHandle()
@@ -52,6 +68,7 @@ object NativeDspBridge {
     }
 
     fun updateState(state: DspState) {
+        masterBypass = state.masterBypass
         val h = ensureHandle()
         if (h == 0L) return
 
@@ -171,6 +188,7 @@ object NativeDspBridge {
     private external fun nativeConfigure(handle: Long, sampleRate: Int, channelCount: Int)
     private external fun nativeReset(handle: Long)
     private external fun nativeSetVolumeFraction(handle: Long, volumeFraction: Float)
+    private external fun nativeSetTelemetryEnabled(handle: Long, enabled: Boolean)
     private external fun nativeUpdateParams(
         handle: Long,
         masterBypass: Boolean,

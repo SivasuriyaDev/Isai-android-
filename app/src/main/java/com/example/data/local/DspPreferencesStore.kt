@@ -80,9 +80,17 @@ class DspPreferencesStore(private val context: Context) {
         }
     }
 
+    @Volatile
+    private var lastSavedPosMs: Long = -1L
+
     suspend fun saveResumePosition(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        if (lastSavedPosMs >= 0L && kotlin.math.abs(clamped - lastSavedPosMs) < 1000L) {
+            return
+        }
+        lastSavedPosMs = clamped
         context.isaiDataStore.edit { prefs ->
-            prefs[KEY_LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            prefs[KEY_LAST_POSITION_MS] = clamped
         }
     }
 

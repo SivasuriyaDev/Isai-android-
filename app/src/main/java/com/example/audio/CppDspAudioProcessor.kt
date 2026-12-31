@@ -51,7 +51,7 @@ class CppDspAudioProcessor : BaseAudioProcessor() {
         outBuf.flip()
 
         val frameCount = alignedBytes / frameSize
-        if (frameCount > 0 && outBuf.isDirect && NativeDspBridge.isAvailable()) {
+        if (frameCount > 0 && outBuf.isDirect && NativeDspBridge.shouldProcessAudio()) {
             runCatching {
                 if (encoding == C.ENCODING_PCM_FLOAT) {
                     NativeDspBridge.processFloatDirect(outBuf, 0, frameCount, channels)

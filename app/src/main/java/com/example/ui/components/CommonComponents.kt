@@ -64,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -72,11 +74,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.audio.PlaybackUiState
 import com.example.data.TamilMatching
 import com.example.model.Song
+import kotlinx.coroutines.flow.StateFlow
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.ObsidianBorder
@@ -115,20 +119,21 @@ fun CoverArt(
         contentAlignment = Alignment.Center
     ) {
         if (!url.isNullOrBlank()) {
-            SubcomposeAsyncImage(
+            var showFallback by remember(url) { mutableStateOf(true) }
+            if (showFallback) {
+                FallbackArtworkInner(palette)
+            }
+            AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(url)
-                    .crossfade(220)
+                    .crossfade(180)
                     .build(),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    FallbackArtworkInner(palette)
-                },
-                error = {
-                    FallbackArtworkInner(palette)
-                }
+                onLoading = { showFallback = true },
+                onSuccess = { showFallback = false },
+                onError = { showFallback = true },
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             FallbackArtworkInner(palette)
@@ -192,7 +197,11 @@ fun EqualizerBars(
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .fillMaxHeight(frac)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleY = frac
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .clip(RoundedCornerShape(2.dp))
                     .background(barColor)
             )
@@ -504,6 +513,7 @@ fun TrackRow(
 @Composable
 fun MiniPlayerBar(
     playback: PlaybackUiState,
+    positionFlow: StateFlow<Long>,
     dspActive: Boolean,
     onExpand: () -> Unit,
     onPrevious: () -> Unit,
@@ -513,9 +523,6 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val song = playback.currentSong ?: return
-    val progress = if (playback.durationMs > 0L) {
-        (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     Surface(
         modifier = modifier
@@ -629,15 +636,30 @@ fun MiniPlayerBar(
                     }
                 }
 
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = TextPrimary,
-                    trackColor = Color.White.copy(alpha = 0.22f)
+                MiniPlayerProgressBar(
+                    positionFlow = positionFlow,
+                    durationMs = playback.durationMs
                 )
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    positionFlow: StateFlow<Long>,
+    durationMs: Long
+) {
+    val positionMs by positionFlow.collectAsStateWithLifecycle()
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = TextPrimary,
+        trackColor = Color.White.copy(alpha = 0.22f)
+    )
 }

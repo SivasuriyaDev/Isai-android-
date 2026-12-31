@@ -45,8 +45,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +59,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -137,21 +141,37 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val playback by viewModel.playbackState.collectAsState()
-    val dspState by viewModel.dspState.collectAsState()
-    val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
-    val isLoadingPlaylist by viewModel.isLoadingPlaylist.collectAsState()
-    val artistProfile by viewModel.artistProfile.collectAsState()
-    val isLoadingArtist by viewModel.isLoadingArtist.collectAsState()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
+    val isLoadingPlaylist by viewModel.isLoadingPlaylist.collectAsStateWithLifecycle()
+    val artistProfile by viewModel.artistProfile.collectAsStateWithLifecycle()
+    val isLoadingArtist by viewModel.isLoadingArtist.collectAsStateWithLifecycle()
 
-    val showFullPlayer by viewModel.showFullPlayer.collectAsState()
-    val showDspStudio by viewModel.showDspStudio.collectAsState()
-    val songForPlaylist by viewModel.songForPlaylistModal.collectAsState()
-    val customPlaylists by viewModel.customPlaylists.collectAsState()
-    val showAutoMixModal by viewModel.showAutoMixModal.collectAsState()
-    val showCreatePlaylistModal by viewModel.showCreatePlaylistModal.collectAsState()
-    val showImportSpotifyModal by viewModel.showImportSpotifyModal.collectAsState()
-    val isImportingSpotify by viewModel.isImportingSpotify.collectAsState()
+    val showFullPlayer by viewModel.showFullPlayer.collectAsStateWithLifecycle()
+    val showDspStudio by viewModel.showDspStudio.collectAsStateWithLifecycle()
+    val songForPlaylist by viewModel.songForPlaylistModal.collectAsStateWithLifecycle()
+    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+    val showAutoMixModal by viewModel.showAutoMixModal.collectAsStateWithLifecycle()
+    val showCreatePlaylistModal by viewModel.showCreatePlaylistModal.collectAsStateWithLifecycle()
+    val showImportSpotifyModal by viewModel.showImportSpotifyModal.collectAsStateWithLifecycle()
+    val isImportingSpotify by viewModel.isImportingSpotify.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.playback.setUiForeground(true)
+                Lifecycle.Event.ON_STOP -> viewModel.playback.setUiForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.playback.setUiForeground(false)
+        }
+    }
 
     var pendingExportPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var askedNotifOnce by remember { mutableStateOf(false) }
@@ -261,6 +281,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                         if (hasMiniPlayer) {
                             MiniPlayerBar(
                                 playback = playback,
+                                positionFlow = viewModel.playbackPositionMs,
                                 dspActive = !dspState.masterBypass,
                                 onExpand = { viewModel.setShowFullPlayer(true) },
                                 onPrevious = { viewModel.playback.skipPrevious() },
@@ -466,6 +487,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                     if (useRail && hasMiniPlayer) {
                         MiniPlayerBar(
                             playback = playback,
+                            positionFlow = viewModel.playbackPositionMs,
                             dspActive = !dspState.masterBypass,
                             onExpand = { viewModel.setShowFullPlayer(true) },
                             onPrevious = { viewModel.playback.skipPrevious() },

@@ -66,7 +66,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -144,18 +144,27 @@ fun AudioStudioDialog(
     viewModel: MainViewModel,
     onDismiss: () -> Unit
 ) {
-    val dspState by viewModel.dspState.collectAsState()
-    val currentOutput by viewModel.currentAudioOutput.collectAsState()
-    val autoOutputEnabled by viewModel.autoDspOutputEnabled.collectAsState()
+    val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val currentOutput by viewModel.currentAudioOutput.collectAsStateWithLifecycle()
+    val autoOutputEnabled by viewModel.autoDspOutputEnabled.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     var telemetry by remember { mutableStateOf(DspTelemetry()) }
     val freqCurve = remember(dspState) { NativeDspBridge.computeFrequencyResponse(64) }
     var selectedSectionTab by remember { mutableIntStateOf(0) }
     var showAdaptWizard by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    DisposableEffect(Unit) {
+        NativeDspBridge.setTelemetryEnabled(true)
+        onDispose {
+            NativeDspBridge.setTelemetryEnabled(false)
+        }
+    }
+
+    LaunchedEffect(playback.isPlaying) {
+        telemetry = NativeDspBridge.readTelemetry()
+        while (playback.isPlaying) {
+            delay(66L)
             telemetry = NativeDspBridge.readTelemetry()
-            delay(40L)
         }
     }
 

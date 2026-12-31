@@ -41,11 +41,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,15 +86,16 @@ fun LibraryScreen(
     onExportM3U: (Playlist) -> Unit,
     onSaveAllOfflineLocal: () -> Unit
 ) {
-    val customPlaylists by viewModel.customPlaylists.collectAsState()
-    val autoPlaylists by viewModel.autoPlaylists.collectAsState()
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    val recentSongs by viewModel.recentSongs.collectAsState()
-    val offlineMap by viewModel.offlineTracksMap.collectAsState()
-    val activeDownloads by viewModel.activeSongDownloads.collectAsState()
-    val playback by viewModel.playbackState.collectAsState()
-    val isExportingAll by viewModel.isExportingAllOffline.collectAsState()
-    val exportStatus by viewModel.offlineExportStatus.collectAsState()
+    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+    val autoPlaylists by viewModel.autoPlaylists.collectAsStateWithLifecycle()
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    val recentSongs by viewModel.recentSongs.collectAsStateWithLifecycle()
+    val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeSongDownloads.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val isExportingAll by viewModel.isExportingAllOffline.collectAsStateWithLifecycle()
+    val exportStatus by viewModel.offlineExportStatus.collectAsStateWithLifecycle()
+    val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
 
     var selectedFilter by remember { mutableStateOf("all") }
     var showClearOfflineConfirm by remember { mutableStateOf(false) }
@@ -400,7 +401,7 @@ fun LibraryScreen(
                             song = song,
                             isCurrent = playback.currentSong?.id == song.id,
                             isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
-                            isLiked = likedSongs.any { it.id == song.id },
+                            isLiked = likedIds.contains(song.id),
                             isOffline = true,
                             isDownloading = activeDownloads.contains(song.id),
                             onClick = {
@@ -436,7 +437,7 @@ fun LibraryScreen(
                         song = song,
                         isCurrent = playback.currentSong?.id == song.id,
                         isPlaying = playback.isPlaying && playback.currentSong?.id == song.id,
-                        isLiked = likedSongs.any { it.id == song.id },
+                        isLiked = likedIds.contains(song.id),
                         isOffline = offlineMap.containsKey(offlineKey),
                         isDownloading = activeDownloads.contains(song.id),
                         onClick = {
