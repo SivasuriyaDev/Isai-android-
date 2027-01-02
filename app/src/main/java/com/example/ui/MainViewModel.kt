@@ -16,6 +16,7 @@ import com.example.audio.applyOutputOptimization
 import com.example.data.MusicRepository
 import com.example.data.TamilCatalogData
 import com.example.data.TamilMatching
+import com.example.data.local.AppThemeMode
 import com.example.data.local.OfflineTrackEntity
 import com.example.model.ArtistProfile
 import com.example.model.PlayingPlaylistContext
@@ -52,6 +53,7 @@ class MainViewModel(
 
     val autoPlaylists: StateFlow<List<Playlist>> = repository.autoPlaylists
     val featuredSongs: StateFlow<List<Song>> = repository.featuredSongs
+    val youtubeTopCharts: StateFlow<List<Song>> = repository.youtubeTopCharts
     val isRefreshingFeed: StateFlow<Boolean> = repository.isRefreshingFeed
 
     val customPlaylists: StateFlow<List<Playlist>> = repository.customPlaylists
@@ -93,6 +95,9 @@ class MainViewModel(
 
     val autoDspOutputEnabled: StateFlow<Boolean> = prefsStore.autoDspOutputFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val themeMode: StateFlow<AppThemeMode> = prefsStore.themeModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppThemeMode.DARK)
 
     private var lastAutoAppliedRoute: AudioOutputRoute? = null
 
@@ -136,10 +141,20 @@ class MainViewModel(
     private val _searchResults = MutableStateFlow<List<Song>>(emptyList())
     val searchResults: StateFlow<List<Song>> = _searchResults.asStateFlow()
 
+    private val _playlistSearchResults = MutableStateFlow<List<Playlist>>(emptyList())
+    val playlistSearchResults: StateFlow<List<Playlist>> = _playlistSearchResults.asStateFlow()
+
+    private val _exploreSpotifyLivePlaylists = MutableStateFlow<List<Playlist>>(emptyList())
+    val exploreSpotifyLivePlaylists: StateFlow<List<Playlist>> = _exploreSpotifyLivePlaylists.asStateFlow()
+
+    private val _isSearchingExplorePlaylists = MutableStateFlow(false)
+    val isSearchingExplorePlaylists: StateFlow<Boolean> = _isSearchingExplorePlaylists.asStateFlow()
+
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
     private var searchJob: Job? = null
+    private var exploreSearchJob: Job? = null
 
     // Active Playlist Detail & Artist Detail
     private val _selectedPlaylist = MutableStateFlow<Playlist?>(null)
@@ -277,6 +292,7 @@ class MainViewModel(
             try {
                 val namesMap = buildMap {
                     repository.directoryItems.forEach { put(it.id, it.name) }
+                    repository.youtubeDirectoryItems.forEach { put(it.id, it.name) }
                     autoPlaylists.value.forEach { put(it.id, it.name) }
                     customPlaylists.value.forEach { put(it.id, it.name) }
                 }
@@ -317,16 +333,71 @@ class MainViewModel(
         searchJob?.cancel()
         if (q.isBlank()) {
             _searchResults.value = emptyList()
+            _playlistSearchResults.value = emptyList()
             _isSearching.value = false
             return
         }
         val lang = _searchLanguage.value
         searchJob = viewModelScope.launch {
-            if (!immediate) delay(300L)
+            if (!immediate) delay(280L)
             _isSearching.value = true
-            val found = repository.searchSongs(q, lang, 32)
-            _searchResults.value = found
+            val songsJob = launch {
+                val found = repository.searchSongs(q, lang, 36)
+                _searchResults.value = found
+            }
+            val playlistsJob = launch {
+                val playlists = repository.searchPlaylists(q, lang, 18)
+                _playlistSearchResults.value = playlists
+                if (_searchResults.value.isEmpty() && playlists.firstOrNull()?.songs?.isNotEmpty() == true) {
+                    _searchResults.value = playlists.first().songs
+                }
+            }
+            songsJob.join()
+            playlistsJob.join()
             _isSearching.value = false
+        }
+    }
+
+    fun searchLiveSpotifyForExplore(query: String) {
+        val clean = query.trim()
+        exploreSearchJob?.cancel()
+        if (clean.length < 2) {
+            _exploreSpotifyLivePlaylists.value = emptyList()
+            _isSearchingExplorePlaylists.value = false
+            return
+        }
+        exploreSearchJob = viewModelScope.launch {
+            delay(320L)
+            _isSearchingExplorePlaylists.value = true
+            val hits = runCatching { repository.spotifyService.searchPublicSpotifyPlaylists(clean, 8) }
+                .getOrDefault(emptyList())
+            val mapped = hits.map { ext ->
+                val cover = ext.coverUrl ?: ext.tracks.firstOrNull()?.imageUrl
+                val enriched = ext.tracks.map { repository.applySavedCache(it, cover) }
+                val lang = repository.spotifyService.detectPlaylistLanguageFromTracks(ext.name, enriched)
+                    .takeIf { it != "all" }?.replaceFirstChar { it.uppercase() }
+                Playlist(
+                    id = "sp-live-${ext.spotifyId}",
+                    name = ext.name,
+                    description = "${enriched.size} tracks synced from Spotify",
+                    coverUrl = cover,
+                    accentColor = 0xFF1DB954L,
+                    isSpotifyMatched = true,
+                    spotifyPlaylistId = ext.spotifyId,
+                    spotifyUrl = "https://open.spotify.com/playlist/${ext.spotifyId}",
+                    sourceNote = "${enriched.size} tracks · Spotify",
+                    songs = enriched,
+                    language = lang
+                )
+            }
+            _exploreSpotifyLivePlaylists.value = mapped
+            _isSearchingExplorePlaylists.value = false
+        }
+    }
+
+    fun loadGlobalCharts(forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            repository.loadYouTubeTopCharts(forceRefresh = forceRefresh)
         }
     }
 
@@ -334,9 +405,13 @@ class MainViewModel(
         if (tracks.isEmpty()) return
         val langLabel = when (_searchLanguage.value) {
             "tamil" -> "Tamil Mix"
+            "hindi" -> "Hindi Mix"
             "malayalam" -> "Malayalam Mix"
             "telugu" -> "Telugu Mix"
             "kannada" -> "Kannada Mix"
+            "punjabi" -> "Punjabi Mix"
+            "bengali" -> "Bengali Mix"
+            "marathi" -> "Marathi Mix"
             "english" -> "English Mix"
             else -> "Isai Mix"
         }
@@ -399,13 +474,118 @@ class MainViewModel(
         }
     }
 
+    fun openYouTubeDirectoryPlaylist(dirId: String, forceRefresh: Boolean = false) {
+        val dir = repository.youtubeDirectoryItems.firstOrNull { it.id == dirId }
+        if (dir != null && !forceRefresh) {
+            _selectedPlaylist.value = Playlist(
+                id = dir.id,
+                name = dir.name,
+                description = dir.description,
+                coverUrl = dir.coverUrl,
+                accentColor = dir.accentColor,
+                isYouTubeMusic = true,
+                youtubePlaylistId = dir.youtubePlaylistId.ifBlank { null },
+                sourceNote = "Loading ${dir.language} playlist...",
+                songs = emptyList(),
+                language = dir.language,
+                category = dir.category
+            )
+        }
+        viewModelScope.launch {
+            _isLoadingPlaylist.value = true
+            val loaded = repository.loadYouTubeDirectoryPlaylist(dirId, forceRefresh = forceRefresh)
+            if (loaded != null) {
+                _selectedPlaylist.value = loaded
+                repository.hydratePlaylistArtwork(
+                    loaded.songs,
+                    loaded.coverUrl,
+                    maxToFetch = if (forceRefresh) 50 else 10,
+                    playlistId = loaded.id,
+                    clearAttempted = forceRefresh
+                )
+                if (forceRefresh) notify("Synced \"${loaded.name}\" (${loaded.songs.size} tracks)")
+            }
+            _isLoadingPlaylist.value = false
+        }
+    }
+
+    fun openYouTubePlaylistById(playlistId: String, name: String, coverUrl: String?) {
+        _selectedPlaylist.value = Playlist(
+            id = "glob-pl-$playlistId",
+            name = name,
+            description = "Loading playlist...",
+            coverUrl = coverUrl,
+            accentColor = 0xFF8B5CF6L,
+            isYouTubeMusic = true,
+            youtubePlaylistId = playlistId,
+            songs = emptyList()
+        )
+        viewModelScope.launch {
+            _isLoadingPlaylist.value = true
+            val loaded = repository.loadYouTubePlaylistById(playlistId, name, coverUrl)
+            if (loaded != null) {
+                _selectedPlaylist.value = loaded
+                repository.hydratePlaylistArtwork(loaded.songs, loaded.coverUrl, maxToFetch = 10, playlistId = loaded.id)
+            } else {
+                notify("Could not load tracks from that playlist.")
+            }
+            _isLoadingPlaylist.value = false
+        }
+    }
+
+    fun openPlaylistFromSearch(playlist: Playlist) {
+        when {
+            playlist.songs.isNotEmpty() -> openLocalPlaylist(playlist)
+            repository.directoryItems.any { it.id == playlist.id } -> openDirectoryPlaylist(playlist.id)
+            repository.youtubeDirectoryItems.any { it.id == playlist.id } -> openYouTubeDirectoryPlaylist(playlist.id)
+            playlist.id.startsWith("js-pl-") -> {
+                val listId = playlist.id.removePrefix("js-pl-")
+                _selectedPlaylist.value = playlist
+                viewModelScope.launch {
+                    _isLoadingPlaylist.value = true
+                    val loaded = repository.loadJioSaavnPlaylistById(listId, playlist.name, playlist.coverUrl, playlist.language)
+                    if (loaded != null) {
+                        _selectedPlaylist.value = loaded
+                        repository.hydratePlaylistArtwork(loaded.songs, loaded.coverUrl, maxToFetch = 10, playlistId = loaded.id)
+                    } else {
+                        notify("Could not load playlist tracks.")
+                    }
+                    _isLoadingPlaylist.value = false
+                }
+            }
+            !playlist.youtubePlaylistId.isNullOrBlank() -> {
+                openYouTubePlaylistById(playlist.youtubePlaylistId, playlist.name, playlist.coverUrl)
+            }
+            !playlist.spotifyPlaylistId.isNullOrBlank() -> {
+                _selectedPlaylist.value = playlist
+                viewModelScope.launch {
+                    _isLoadingPlaylist.value = true
+                    val ext = repository.spotifyService.fetchEmbedPlaylist(playlist.spotifyPlaylistId, playlist.name, playlist.coverUrl)
+                    if (ext != null && ext.tracks.isNotEmpty()) {
+                        val cover = ext.coverUrl ?: playlist.coverUrl
+                        val enriched = ext.tracks.map { repository.applySavedCache(it, cover) }
+                        _selectedPlaylist.value = playlist.copy(coverUrl = cover, songs = enriched)
+                        repository.hydratePlaylistArtwork(enriched, cover, maxToFetch = 10, playlistId = playlist.id)
+                    } else {
+                        notify("Could not load tracks from Spotify playlist.")
+                    }
+                    _isLoadingPlaylist.value = false
+                }
+            }
+            else -> openLocalPlaylist(playlist)
+        }
+    }
+
     fun resyncPlaylist(playlist: Playlist) {
-        val isDirectory = repository.directoryItems.any { it.id == playlist.id }
-        if (isDirectory) {
-            openDirectoryPlaylist(playlist.id, forceRefresh = true)
-        } else {
-            repository.hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 60, playlistId = playlist.id, clearAttempted = true)
-            notify("Syncing missing links for \"${playlist.name}\"...")
+        val isSpotifyDir = repository.directoryItems.any { it.id == playlist.id }
+        val isYouTubeDir = repository.youtubeDirectoryItems.any { it.id == playlist.id }
+        when {
+            isSpotifyDir -> openDirectoryPlaylist(playlist.id, forceRefresh = true)
+            isYouTubeDir -> openYouTubeDirectoryPlaylist(playlist.id, forceRefresh = true)
+            else -> {
+                repository.hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 60, playlistId = playlist.id, clearAttempted = true)
+                notify("Syncing missing links for \"${playlist.name}\"...")
+            }
         }
     }
 
@@ -460,7 +640,8 @@ class MainViewModel(
         return savedList.any {
             it.id == playlist.id ||
                 it.id == "saved-${playlist.id}" ||
-                (!playlist.spotifyPlaylistId.isNullOrBlank() && it.spotifyPlaylistId == playlist.spotifyPlaylistId)
+                (!playlist.spotifyPlaylistId.isNullOrBlank() && it.spotifyPlaylistId == playlist.spotifyPlaylistId) ||
+                (!playlist.youtubePlaylistId.isNullOrBlank() && it.youtubePlaylistId == playlist.youtubePlaylistId)
         }
     }
 
@@ -505,30 +686,36 @@ class MainViewModel(
     }
 
     fun importLocalAudioFiles(uris: List<Uri>) {
-        if (uris.isEmpty()) return
         viewModelScope.launch {
             val pl = repository.importLocalAudioUris(uris)
             if (pl != null) {
-                notify("Imported ${pl.songs.size} device tracks into \"${pl.name}\"")
+                notify("Imported ${pl.songs.size} local track(s) into \"${pl.name}\"")
             } else {
-                notify("No readable audio files found")
+                notify("Could not read selected audio file(s)")
             }
         }
     }
 
-    fun buildM3UExportContent(playlist: Playlist): String =
-        TamilMatching.generateM3UPlaylist(playlist.name, playlist.songs)
-
-    // Sheet toggles
-    fun setShowFullPlayer(show: Boolean) {
-        _showFullPlayer.value = show
-        playback.setFullPlayerVisible(show)
+    fun buildM3UExportContent(playlist: Playlist): String {
+        return TamilMatching.generateM3UPlaylist(playlist.name, playlist.songs)
     }
+
+    fun setShowFullPlayer(show: Boolean) { _showFullPlayer.value = show }
     fun setShowDspStudio(show: Boolean) { _showDspStudio.value = show }
     fun setSongForPlaylistModal(song: Song?) { _songForPlaylistModal.value = song }
     fun setShowAutoMixModal(show: Boolean) { _showAutoMixModal.value = show }
     fun setShowCreatePlaylistModal(show: Boolean) { _showCreatePlaylistModal.value = show }
     fun setShowImportSpotifyModal(show: Boolean) { _showImportSpotifyModal.value = show }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            prefsStore.setThemeMode(mode)
+        }
+    }
+
+    fun toggleDarkLightTheme(currentlyDark: Boolean) {
+        setThemeMode(if (currentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK)
+    }
 
     // C++ DSP Studio mutations
     fun updateDsp(transform: (DspState) -> DspState) {

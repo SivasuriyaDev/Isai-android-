@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,34 +32,28 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.ArtistProfile
 import com.example.model.PlayingPlaylistContext
 import com.example.ui.MainViewModel
 import com.example.ui.components.CoverArt
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackRow
-import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.IsaiTheme
 
 @Composable
 fun ArtistScreen(
@@ -69,6 +64,7 @@ fun ArtistScreen(
     onBack: () -> Unit,
     onOpenArtist: (String) -> Unit
 ) {
+    val colors = IsaiTheme.colors
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
     val offlineMap by viewModel.offlineTracksMap.collectAsStateWithLifecycle()
@@ -77,10 +73,12 @@ fun ArtistScreen(
 
     if (profile == null) {
         Box(
-            modifier = Modifier.fillMaxSize().background(ObsidianBackground),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = EmeraldPrimary)
+            CircularProgressIndicator(color = colors.accentPrimary)
         }
         return
     }
@@ -92,7 +90,7 @@ fun ArtistScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(colors.background)
             .testTag("artist_screen"),
         contentPadding = PaddingValues(bottom = bottomContentPadding)
     ) {
@@ -103,9 +101,8 @@ fun ArtistScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF215236),
-                                ObsidianElevated,
-                                ObsidianBackground
+                                colors.accentPrimary.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
+                                colors.background
                             )
                         )
                     )
@@ -119,10 +116,14 @@ fun ArtistScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack, modifier = Modifier.testTag("artist_back_button")) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
                         }
                         if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = EmeraldBright)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accentPrimary
+                            )
                         }
                     }
 
@@ -132,8 +133,8 @@ fun ArtistScreen(
                             url = profile.coverUrl,
                             title = profile.name,
                             modifier = Modifier
-                                .size(184.dp)
-                                .shadow(20.dp, CircleShape),
+                                .size(176.dp)
+                                .shadow(if (colors.isDark) 20.dp else 10.dp, CircleShape),
                             shape = CircleShape
                         )
                     }
@@ -144,7 +145,7 @@ fun ArtistScreen(
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = TextPrimary,
+                        color = colors.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -152,17 +153,16 @@ fun ArtistScreen(
                     Text(
                         text = "${profile.tracks.size} songs · ${profile.albums.size} albums",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = colors.textSecondary
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    // Spotify Artist Action Row: right-aligned Shuffle + Green Play FAB
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End
                     ) {
-                        IconButton(
+                        Surface(
                             onClick = {
                                 if (profile.tracks.isNotEmpty()) {
                                     if (!playback.shuffleEnabled) {
@@ -175,27 +175,28 @@ fun ArtistScreen(
                                         PlayingPlaylistContext(artistCtxId, profile.name)
                                     )
                                 }
-                            }
+                            },
+                            shape = CircleShape,
+                            color = if (playback.shuffleEnabled) colors.accentPrimary.copy(alpha = 0.16f) else colors.card,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(42.dp)
+                                .border(
+                                    1.dp,
+                                    if (playback.shuffleEnabled) colors.accentPrimary else colors.border,
+                                    CircleShape
+                                )
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Shuffle,
                                     contentDescription = "Shuffle artist",
-                                    tint = if (playback.shuffleEnabled) EmeraldPrimary else TextSecondary,
-                                    modifier = Modifier.size(25.dp)
+                                    tint = if (playback.shuffleEnabled) colors.accentPrimary else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                if (playback.shuffleEnabled) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .size(4.dp)
-                                            .clip(CircleShape)
-                                            .background(EmeraldPrimary)
-                                    )
-                                }
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Surface(
                             onClick = {
                                 if (isArtistActive) {
@@ -209,16 +210,16 @@ fun ArtistScreen(
                                 }
                             },
                             shape = CircleShape,
-                            color = EmeraldPrimary,
+                            color = colors.accentPlayPill,
                             shadowElevation = 6.dp,
-                            modifier = Modifier.size(54.dp)
+                            modifier = Modifier.size(52.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isArtistPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isArtistPlaying) "Pause" else "Play All",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(30.dp)
+                                    tint = colors.onAccentPlayPill,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
                         }
@@ -229,31 +230,33 @@ fun ArtistScreen(
 
         if (profile.albums.isNotEmpty()) {
             item {
-                SectionHeader(title = "Albums & Soundtracks")
+                SectionHeader(title = "Albums & Soundtracks", uppercase = true)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(profile.albums) { album ->
-                        Column(modifier = Modifier.width(128.dp)) {
+                        Column(modifier = Modifier.width(124.dp)) {
                             CoverArt(
                                 url = album.imageUrl,
                                 title = album.name,
-                                modifier = Modifier.size(128.dp),
-                                shape = RoundedCornerShape(8.dp)
+                                modifier = Modifier
+                                    .size(124.dp)
+                                    .shadow(if (colors.isDark) 0.dp else 4.dp, RoundedCornerShape(12.dp)),
+                                shape = RoundedCornerShape(12.dp)
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = album.name,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
+                                color = colors.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${album.year} · ${album.trackCount} tracks",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                                color = colors.textSecondary,
                                 maxLines = 1
                             )
                         }
@@ -264,7 +267,7 @@ fun ArtistScreen(
 
         item {
             Spacer(Modifier.height(6.dp))
-            SectionHeader(title = "Popular")
+            SectionHeader(title = "Popular", uppercase = true)
         }
 
         itemsIndexed(profile.tracks, key = { idx, s -> "art_${s.id}_$idx" }) { idx, song ->
@@ -278,7 +281,7 @@ fun ArtistScreen(
                 isDownloading = activeDownloads.contains(song.id),
                 indexNumber = idx + 1,
                 showInlineLike = false,
-                showDuration = false,
+                showDuration = true,
                 onClick = {
                     viewModel.playSong(song, profile.tracks, PlayingPlaylistContext(artistCtxId, profile.name))
                 },

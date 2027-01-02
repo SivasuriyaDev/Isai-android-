@@ -3,6 +3,7 @@ package com.example.audio
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -75,10 +76,20 @@ class PlaybackService : MediaSessionService() {
                     append(ui.shuffleEnabled).append('|')
                     append(ui.queue.size)
                 }
-                val posJump = kotlin.math.abs(snap.positionMs - bridgePlayer.lastPublishedPosMs) > 1500L
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val expectedPosMs = if (bridgePlayer.lastPublishedWasPlaying && bridgePlayer.lastPublishedAtElapsedMs > 0L) {
+                    val elapsedMs = (nowElapsed - bridgePlayer.lastPublishedAtElapsedMs).coerceAtLeast(0L)
+                    bridgePlayer.lastPublishedPosMs + (elapsedMs * bridgePlayer.lastPublishedPlaySpeed).toLong()
+                } else {
+                    bridgePlayer.lastPublishedPosMs
+                }
+                val posJump = kotlin.math.abs(snap.positionMs - expectedPosMs) > 2500L
                 if (sig != prevSignature || posJump) {
                     prevSignature = sig
                     bridgePlayer.lastPublishedPosMs = snap.positionMs
+                    bridgePlayer.lastPublishedAtElapsedMs = nowElapsed
+                    bridgePlayer.lastPublishedWasPlaying = snap.state == PlaybackState.PLAYING
+                    bridgePlayer.lastPublishedPlaySpeed = cfg.playSpeed
                     bridgePlayer.notifyStateChanged()
                 }
             }
@@ -134,6 +145,9 @@ class PlaybackService : MediaSessionService() {
     ) : SimpleBasePlayer(Looper.getMainLooper()) {
 
         var lastPublishedPosMs: Long = 0L
+        var lastPublishedAtElapsedMs: Long = 0L
+        var lastPublishedWasPlaying: Boolean = false
+        var lastPublishedPlaySpeed: Float = 1.0f
 
         private val availableCommands = Player.Commands.Builder()
             .addAll(
@@ -181,6 +195,9 @@ class PlaybackService : MediaSessionService() {
 
             val posMs = snap.positionMs.coerceAtLeast(0L)
             lastPublishedPosMs = posMs
+            lastPublishedAtElapsedMs = SystemClock.elapsedRealtime()
+            lastPublishedWasPlaying = snap.state == PlaybackState.PLAYING
+            lastPublishedPlaySpeed = cfg.playSpeed
 
             val durMs = snap.durationMs.takeIf { it > 0L }
                 ?: currentSong?.let { it.durationSec * 1000L }

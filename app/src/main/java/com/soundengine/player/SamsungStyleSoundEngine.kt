@@ -84,6 +84,22 @@ class SamsungStyleSoundEngine(
     private var silenceScanJob: Job? = null
     private var nextSilenceScanJob: Job? = null
 
+    @Volatile
+    private var monitorForeground: Boolean = true
+
+    @Volatile
+    private var monitorFullPlayer: Boolean = false
+
+    fun setMonitorInteractive(foreground: Boolean, fullPlayer: Boolean) {
+        val wasForeground = monitorForeground
+        monitorForeground = foreground
+        monitorFullPlayer = fullPlayer
+        if (!wasForeground && foreground && currentPlayer?.isPlaying() == true) {
+            // Wake immediately when UI returns to foreground so seekbar/time snaps fresh
+            startMonitor()
+        }
+    }
+
     fun setListener(soundEngineListener: SoundEngineListener?) {
         this.listener = soundEngineListener
     }
@@ -103,7 +119,9 @@ class SamsungStyleSoundEngine(
 
         isCrossfading = false
         currentTrack = track
+        nextTrack = null
         currentSilenceBounds = null
+        nextSilenceBounds = null
 
         val backend = createBackendFor(track)
         currentPlayer = backend
@@ -112,6 +130,7 @@ class SamsungStyleSoundEngine(
             it.copy(
                 state = PlaybackState.PREPARING,
                 currentTrack = track,
+                nextTrack = null,
                 positionMs = initialPositionMs.coerceAtLeast(0L),
                 durationMs = track.durationMs,
                 isBuffering = track.isRemoteStream,
@@ -438,15 +457,71 @@ class SamsungStyleSoundEngine(
         monitorJob = engineScope.launch {
             while (isActive) {
                 val player = currentPlayer
+                var nextDelayMs = if (monitorForeground) 800L else 3_500L
                 if (player != null && player.isPlaying()) {
                     val pos = player.currentPositionMs()
                     val dur = player.durationMs()
-                    _snapshot.update { it.copy(positionMs = pos, durationMs = dur) }
+                    _snapshot.update { cur ->
+                        if (cur.positionMs == pos && cur.durationMs == dur) cur
+                        else cur.copy(positionMs = pos, durationMs = dur)
+                    }
                     checkTransitionTrigger(pos, dur)
+                    nextDelayMs = computeNextMonitorDelayMs(pos, dur)
                 }
-                delay(200L)
+                delay(nextDelayMs)
             }
         }
+    }
+
+    private fun computeNextMonitorDelayMs(positionMs: Long, durationMs: Long): Long {
+        val cfg = _config.value
+        val cur = currentPlayer
+        val useLocalTrim = cfg.skipSilenceEnabled &&
+            cur != null &&
+            !cur.supportsNativeSkipSilence &&
+            currentSilenceBounds != null
+
+        val effectiveEndMs = if (useLocalTrim && durationMs > 0L) {
+            currentSilenceBounds!!.endAudioMs.coerceAtMost(durationMs)
+        } else {
+            durationMs
+        }
+
+        val remainingMs = if (effectiveEndMs > 0L) {
+            (effectiveEndMs - positionMs).coerceAtLeast(0L)
+        } else {
+            Long.MAX_VALUE
+        }
+
+        val crossfadeMs = cfg.crossfadeSeconds * 1000L
+        val transitionWindowMs = maxOf(crossfadeMs, if (useLocalTrim) 500L else 0L)
+
+        // Tight polling near crossfade / local-silence end so transitions execute accurately
+        if (transitionWindowMs > 0L && remainingMs <= transitionWindowMs + 1_200L) {
+            return if (isCrossfading) 200L else 250L
+        }
+
+        if (!monitorForeground) {
+            val preQueueLeadMs = if (nextTrack == null && !isNextPrepared) 24_000L else Long.MAX_VALUE
+            val nextPreQueueWaitMs = if (preQueueLeadMs != Long.MAX_VALUE && remainingMs > preQueueLeadMs) {
+                remainingMs - preQueueLeadMs
+            } else {
+                Long.MAX_VALUE
+            }
+            val nextTransitionWaitMs = if (transitionWindowMs > 0L && remainingMs > transitionWindowMs + 500L) {
+                remainingMs - transitionWindowMs - 500L
+            } else {
+                Long.MAX_VALUE
+            }
+            val nextEventMs = minOf(nextPreQueueWaitMs, nextTransitionWaitMs)
+            return if (nextEventMs == Long.MAX_VALUE) {
+                3_500L
+            } else {
+                nextEventMs.coerceIn(300L, 3_500L)
+            }
+        }
+
+        return if (monitorFullPlayer) 350L else 800L
     }
 
     private fun stopMonitor() {

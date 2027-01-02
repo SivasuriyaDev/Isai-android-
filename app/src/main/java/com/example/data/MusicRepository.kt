@@ -18,6 +18,7 @@ import com.example.model.Playlist
 import com.example.model.Song
 import com.example.model.SpotifyDirectoryItem
 import com.example.model.TamilMood
+import com.example.model.YouTubeMusicDirectoryItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +41,7 @@ class MusicRepository(
     val jioSaavnService: JioSaavnService,
     val gaanaService: GaanaService,
     val spotifyService: SpotifyPlaylistService,
+    val youTubeMusicService: YouTubeMusicService,
     val offlineManager: OfflineDownloadManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -52,6 +54,9 @@ class MusicRepository(
 
     private val _featuredSongs = MutableStateFlow(TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(24))
     val featuredSongs: StateFlow<List<Song>> = _featuredSongs.asStateFlow()
+
+    private val _youtubeTopCharts = MutableStateFlow<List<Song>>(emptyList())
+    val youtubeTopCharts: StateFlow<List<Song>> = _youtubeTopCharts.asStateFlow()
 
     private val _isRefreshingFeed = MutableStateFlow(false)
     val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
@@ -69,6 +74,7 @@ class MusicRepository(
     }
 
     val directoryItems: List<SpotifyDirectoryItem> = TamilCatalogData.SPOTIFY_DIRECTORY
+    val youtubeDirectoryItems: List<YouTubeMusicDirectoryItem> = YouTubeMusicDirectory.ITEMS
 
     companion object {
         private const val JIOSAAVN_LINK_TTL_MS = 30L * 24 * 3600_000L // 30 days
@@ -282,7 +288,7 @@ class MusicRepository(
     suspend fun searchSongs(
         query: String,
         languageFilter: String = "all",
-        limit: Int = 32
+        limit: Int = 36
     ): List<Song> {
         val clean = query.trim()
         val reqLang = languageFilter.trim().lowercase(Locale.US).ifBlank { "all" }
@@ -290,24 +296,86 @@ class MusicRepository(
             return if (reqLang == "all" || reqLang == "tamil") _featuredSongs.value.take(limit) else emptyList()
         }
 
+        // Support pasting a Spotify or track URL directly into Search
+        if (clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("https://", ignoreCase = true) ||
+            clean.startsWith("spotify:", ignoreCase = true)
+        ) {
+            val spTrackId = spotifyService.extractSpotifyTrackId(clean)
+            if (spTrackId != null) {
+                val spSong = runCatching { spotifyService.fetchEmbedTrack(spTrackId) }.getOrNull()
+                if (spSong != null) {
+                    val related = runCatching {
+                        jioSaavnService.searchSongs("${spSong.title} ${spSong.artist}", "all", 15)
+                    }.getOrDefault(emptyList())
+                    return TamilMatching.deduplicateSongs(listOf(applySavedCache(spSong)) + related).take(limit)
+                }
+            }
+            val directTrack = runCatching { youTubeMusicService.fetchSingleTrackFromUrl(clean) }.getOrNull()
+            if (directTrack != null) {
+                val related = runCatching {
+                    jioSaavnService.searchSongs("${directTrack.title} ${directTrack.artist}", "all", 15)
+                }.getOrDefault(emptyList())
+                return TamilMatching.deduplicateSongs(listOf(applySavedCache(directTrack)) + related).take(limit)
+            }
+        }
+
         val qLower = clean.lowercase(Locale.US)
+        val normQuery = TamilMatching.normalizeTransliteratedText(clean)
         val localMatches = _songPool.value.filter { song ->
             val langOk = reqLang == "all" || song.language.equals(reqLang, ignoreCase = true)
             langOk && "${song.title} ${song.artist} ${song.album} ${song.composer} ${song.mood.label}"
                 .lowercase(Locale.US).contains(qLower)
         }
 
-        val liveMatches = runCatching { jioSaavnService.searchSongs(clean, reqLang, limit) }
-            .getOrDefault(emptyList())
-
-        val combined = if (liveMatches.size >= 8) {
-            TamilMatching.deduplicateSongs(liveMatches + localMatches)
-        } else {
-            val gaanaMatches = runCatching { gaanaService.searchSongs(clean, reqLang, limit) }
-                .getOrDefault(emptyList())
-            TamilMatching.deduplicateSongs(liveMatches + gaanaMatches + localMatches)
+        val (spotifyMatches, jioMatches, gaanaMatches, ytSongsMatches) = coroutineScope {
+            val spDef = async {
+                runCatching { spotifyService.searchPublicSpotifyTracks(clean, 8) }.getOrDefault(emptyList())
+            }
+            val jioDef = async {
+                runCatching { jioSaavnService.searchSongs(clean, reqLang, limit) }.getOrDefault(emptyList())
+            }
+            val gaanaDef = async {
+                runCatching { gaanaService.searchSongs(clean, reqLang, 18) }.getOrDefault(emptyList())
+            }
+            val ytDef = async {
+                runCatching { youTubeMusicService.searchMusicTracks(clean, reqLang, 20) }.getOrDefault(emptyList())
+            }
+            listOf(spDef.await(), jioDef.await(), gaanaDef.await(), ytDef.await())
+        }.let { list ->
+            SearchSongBundle(list[0], list[1], list[2], list[3])
         }
-        if (combined.isNotEmpty()) return combined.take(limit)
+
+        val enrichedSpotify = spotifyMatches
+            .filter { reqLang == "all" || it.language == "all" || it.language.equals(reqLang, ignoreCase = true) }
+            .map { applySavedCache(it) }
+        val enrichedYtSongs = ytSongsMatches.map { applySavedCache(it) }
+        var combined = TamilMatching.deduplicateSongs(
+            enrichedSpotify + jioMatches + gaanaMatches + enrichedYtSongs + localMatches
+        )
+
+        // If user filtered a specific language and got few results, broaden across all languages as universal fallback
+        if (combined.size < 4 && reqLang != "all") {
+            val broadJio = runCatching { jioSaavnService.searchSongs(clean, "all", limit) }.getOrDefault(emptyList())
+            combined = TamilMatching.deduplicateSongs(combined + broadJio)
+        }
+
+        if (combined.isNotEmpty()) {
+            val ranked = combined.sortedByDescending { song ->
+                val titleLower = song.title.lowercase(Locale.US)
+                val normTitle = TamilMatching.normalizeTransliteratedText(song.title)
+                val hasStream = song.streamUrl.isNotBlank() && !song.isPreview
+                var score = 0
+                if (titleLower == qLower || (normQuery.isNotBlank() && normTitle == normQuery)) score += 100
+                else if (titleLower.startsWith(qLower) || (normQuery.isNotBlank() && normTitle.startsWith(normQuery))) score += 65
+                else if (titleLower.contains(qLower) || (normQuery.isNotBlank() && normTitle.contains(normQuery))) score += 40
+                if (song.artist.lowercase(Locale.US).contains(qLower)) score += 20
+                if (hasStream) score += 12
+                if (song.spotifyTrackId != null) score += 6
+                score
+            }
+            return ranked.take(limit)
+        }
 
         val tokens = qLower.split(Regex("\\s+")).filter { it.length >= 3 }
         if (tokens.isNotEmpty()) {
@@ -319,6 +387,299 @@ class MusicRepository(
             if (fuzzy.isNotEmpty()) return fuzzy.take(limit)
         }
         return if (reqLang == "tamil") TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(12) else emptyList()
+    }
+
+    private data class SearchSongBundle(
+        val spotify: List<Song>,
+        val jioSaavn: List<Song>,
+        val gaana: List<Song>,
+        val ytSongs: List<Song>
+    )
+
+    suspend fun searchPlaylists(
+        query: String,
+        languageFilter: String = "all",
+        limit: Int = 18
+    ): List<Playlist> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val qLower = clean.lowercase(Locale.US)
+        val reqLang = languageFilter.trim().lowercase(Locale.US).ifBlank { "all" }
+
+        // Direct Spotify playlist URL fast-path (original Spotify playlists only)
+        if (clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("https://", ignoreCase = true) ||
+            clean.startsWith("spotify:", ignoreCase = true)
+        ) {
+            val spId = spotifyService.resolvePlaylistIdFromInput(clean)
+            if (spId != null) {
+                val ext = spotifyService.fetchEmbedPlaylist(spId)
+                if (ext != null && ext.tracks.isNotEmpty()) {
+                    val cover = ext.coverUrl ?: ext.tracks.firstOrNull()?.imageUrl
+                    val enriched = ext.tracks.map { applySavedCache(it, cover) }
+                    return listOf(
+                        Playlist(
+                            id = "sp-live-$spId",
+                            name = ext.name,
+                            description = "${enriched.size} tracks synced from Spotify",
+                            coverUrl = cover,
+                            accentColor = 0xFF1DB954L,
+                            isSpotifyMatched = true,
+                            spotifyPlaylistId = spId,
+                            spotifyUrl = "https://open.spotify.com/playlist/$spId",
+                            sourceNote = "${enriched.size} tracks · Spotify",
+                            songs = enriched
+                        )
+                    )
+                }
+            }
+            return emptyList()
+        }
+
+        val tokens = qLower.split(Regex("\\s+")).filter { it.length >= 2 }
+        fun matchesTokens(text: String): Boolean {
+            val hay = text.lowercase(Locale.US)
+            return hay.contains(qLower) || (tokens.size > 1 && tokens.all { hay.contains(it) })
+        }
+
+        val localSpotifyDirMatches = directoryItems.filter { item ->
+            val langOk = reqLang == "all" || reqLang == "global" || item.language.equals(reqLang, ignoreCase = true)
+            langOk && matchesTokens("${item.name} ${item.description} ${item.searchQuery} ${item.language} ${item.category}")
+        }.map { item ->
+            Playlist(
+                id = item.id,
+                name = item.name,
+                description = item.description,
+                coverUrl = item.coverUrl,
+                accentColor = item.accentColor,
+                isSpotifyMatched = true,
+                spotifyPlaylistId = item.spotifyPlaylistId,
+                spotifyUrl = "https://open.spotify.com/playlist/${item.spotifyPlaylistId}",
+                sourceNote = "${item.estimatedTracks} tracks · Spotify",
+                language = item.language,
+                category = item.category
+            )
+        }
+
+        val liveSpotify = runCatching {
+            val spQuery = if (reqLang != "all" && reqLang != "global" && !clean.contains(reqLang, ignoreCase = true)) {
+                "$clean $reqLang"
+            } else {
+                clean
+            }
+            spotifyService.searchPublicSpotifyPlaylists(spQuery, limit.coerceIn(6, 10))
+        }.getOrDefault(emptyList())
+
+        val liveSpotifyMapped = liveSpotify.map { ext ->
+            val cover = ext.coverUrl ?: ext.tracks.firstOrNull()?.imageUrl
+            val enriched = ext.tracks.map { applySavedCache(it, cover) }
+            val detectedLang = spotifyService.detectPlaylistLanguageFromTracks(ext.name, enriched)
+                .takeIf { it != "all" }?.replaceFirstChar { it.uppercase(Locale.US) }
+            Playlist(
+                id = "sp-live-${ext.spotifyId}",
+                name = ext.name,
+                description = "${enriched.size} tracks · Spotify",
+                coverUrl = cover,
+                accentColor = 0xFF1DB954L,
+                isSpotifyMatched = true,
+                spotifyPlaylistId = ext.spotifyId,
+                spotifyUrl = "https://open.spotify.com/playlist/${ext.spotifyId}",
+                sourceNote = "${enriched.size} tracks · Spotify",
+                songs = enriched,
+                language = detectedLang
+            )
+        }
+
+        val allCandidates = liveSpotifyMapped + localSpotifyDirMatches
+        val seenKeys = HashSet<String>()
+        val deduped = ArrayList<Playlist>(allCandidates.size)
+        for (pl in allCandidates) {
+            val spKey = pl.spotifyPlaylistId?.takeIf { it.isNotBlank() } ?: pl.id
+            if (seenKeys.add(spKey)) {
+                deduped.add(pl)
+            }
+        }
+
+        return deduped.sortedByDescending { pl ->
+            val titleLower = pl.name.lowercase(Locale.US)
+            var score = 0
+            if (titleLower == qLower) score += 100
+            else if (titleLower.startsWith(qLower)) score += 70
+            else if (titleLower.contains(qLower)) score += 45
+            if (pl.songs.isNotEmpty()) score += 15
+            if (reqLang != "all" && pl.language?.equals(reqLang, ignoreCase = true) == true) score += 20
+            score
+        }.take(limit)
+    }
+
+    suspend fun loadJioSaavnPlaylistById(
+        listId: String,
+        fallbackName: String? = null,
+        fallbackCoverUrl: String? = null,
+        language: String? = null
+    ): Playlist? {
+        val tracks = jioSaavnService.fetchPlaylistDetails(listId, fallbackName)
+        if (tracks.isEmpty()) return null
+        val cover = fallbackCoverUrl?.takeIf { it.isNotBlank() }
+            ?: tracks.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl
+        val enriched = tracks.map { applySavedCache(it, cover) }
+        return Playlist(
+            id = "js-pl-$listId",
+            name = fallbackName?.ifBlank { null } ?: "Curated Playlist",
+            description = "${enriched.size} tracks",
+            coverUrl = cover,
+            accentColor = 0xFF1EE3C3L,
+            sourceNote = "${enriched.size} tracks · Isai",
+            songs = enriched,
+            language = language
+        )
+    }
+
+    suspend fun loadYouTubeTopCharts(regionCode: String = "IN", forceRefresh: Boolean = false): List<Song> {
+        if (!forceRefresh && _youtubeTopCharts.value.isNotEmpty()) {
+            return _youtubeTopCharts.value
+        }
+        val apiCharts = runCatching { youTubeMusicService.fetchMusicCharts(regionCode, 30) }.getOrDefault(emptyList())
+        val resolvedCharts = if (apiCharts.isNotEmpty()) {
+            apiCharts.map { applySavedCache(it) }
+        } else {
+            val (tamilHot, indianHot) = coroutineScope {
+                val t = async { runCatching { jioSaavnService.searchSongs("latest tamil trending hits 2025", "tamil", 14) }.getOrDefault(emptyList()) }
+                val i = async { runCatching { jioSaavnService.searchSongs("trending indian hits 2025", "all", 14) }.getOrDefault(emptyList()) }
+                t.await() to i.await()
+            }
+            TamilMatching.deduplicateSongs(tamilHot + indianHot + _featuredSongs.value.take(12))
+                .take(24)
+                .map { applySavedCache(it) }
+        }
+        _youtubeTopCharts.value = resolvedCharts
+        return resolvedCharts
+    }
+
+    suspend fun searchYouTubeMusicLibrary(
+        query: String,
+        language: String = "all"
+    ): Pair<List<Song>, List<YouTubePlaylistSummary>> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList<Song>() to emptyList()
+        val reqLang = language.trim().lowercase(Locale.US).ifBlank { "all" }
+        return coroutineScope {
+            val tracksDef = async { searchSongs(clean, reqLang, limit = 28) }
+            val playlistsDef = async {
+                runCatching { youTubeMusicService.searchMusicPlaylists(clean, 14) }.getOrDefault(emptyList())
+            }
+            tracksDef.await() to playlistsDef.await()
+        }
+    }
+
+    suspend fun loadYouTubeDirectoryPlaylist(dirId: String, forceRefresh: Boolean = false): Playlist? {
+        if (!forceRefresh) {
+            directoryCache[dirId]?.let { cachedPl ->
+                return cachedPl.copy(songs = cachedPl.songs.map { applySavedCache(it, cachedPl.coverUrl) })
+            }
+            val diskCached = runCatching { dao.getCachedPlaylist(dirId)?.toPlaylist() }.getOrNull()
+            if (diskCached != null && diskCached.songs.isNotEmpty()) {
+                val enriched = diskCached.copy(songs = diskCached.songs.map { applySavedCache(it, diskCached.coverUrl) })
+                directoryCache[dirId] = enriched
+                return enriched
+            }
+        }
+
+        val item = youtubeDirectoryItems.firstOrNull { it.id == dirId } ?: return null
+        val itemLang = item.language.trim().lowercase(Locale.US).ifBlank { "all" }
+
+        val ytTracks = when {
+            item.youtubePlaylistId.isNotBlank() ->
+                runCatching {
+                    youTubeMusicService.fetchPlaylistById(
+                        playlistId = item.youtubePlaylistId,
+                        fallbackName = item.name,
+                        fallbackCoverUrl = item.coverUrl,
+                        language = itemLang
+                    )?.tracks.orEmpty()
+                }.getOrDefault(emptyList())
+            item.isChart ->
+                runCatching { youTubeMusicService.fetchMusicCharts(item.regionCode, 35) }.getOrDefault(emptyList())
+            else ->
+                runCatching { youTubeMusicService.searchMusicTracks(item.searchQuery, itemLang, 30) }.getOrDefault(emptyList())
+        }
+
+        val targetMinTracks = 42
+        val mergedWithFallback = when {
+            ytTracks.size >= targetMinTracks -> ytTracks
+            else -> {
+                val (jioList, gaanaList) = coroutineScope {
+                    val j = async { runCatching { jioSaavnService.searchSongs(item.searchQuery, itemLang, 42) }.getOrDefault(emptyList()) }
+                    val g = async { runCatching { gaanaService.searchSongs(item.searchQuery, itemLang, 20) }.getOrDefault(emptyList()) }
+                    j.await() to g.await()
+                }
+                val combined = TamilMatching.deduplicateSongs(ytTracks + jioList + gaanaList)
+                if (combined.isNotEmpty()) combined
+                else if (itemLang == "tamil" || itemLang == "all") TamilCatalogData.FALLBACK_TAMIL_TRACKS.take(20)
+                else emptyList()
+            }
+        }
+
+        val coverUrl = mergedWithFallback.firstOrNull { !TamilMatching.isGenericArtwork(it.imageUrl) }?.imageUrl ?: item.coverUrl
+        val enrichedSongs = mergedWithFallback.map { applySavedCache(it, coverUrl) }
+        val sourceNote = "${enrichedSongs.size} tracks · Global Charts · Ad-Free"
+
+        val pl = Playlist(
+            id = item.id,
+            name = item.name,
+            description = item.description,
+            coverUrl = coverUrl,
+            accentColor = item.accentColor,
+            isAuto = false,
+            isYouTubeMusic = true,
+            youtubePlaylistId = item.youtubePlaylistId.ifBlank { null },
+            youtubeUrl = item.youtubePlaylistId.takeIf { it.isNotBlank() }?.let {
+                "https://music.youtube.com/playlist?list=$it"
+            },
+            sourceNote = sourceNote,
+            songs = enrichedSongs,
+            language = item.language,
+            category = item.category
+        )
+        directoryCache[dirId] = pl
+        if (pl.songs.isNotEmpty()) {
+            scope.launch {
+                runCatching { dao.upsertCachedPlaylist(CachedPlaylistEntity.fromPlaylist(pl)) }
+            }
+        }
+        return pl
+    }
+
+    suspend fun loadYouTubePlaylistById(
+        playlistId: String,
+        fallbackName: String? = null,
+        fallbackCoverUrl: String? = null
+    ): Playlist? {
+        val extracted = youTubeMusicService.fetchPlaylistById(
+            playlistId = playlistId,
+            fallbackName = fallbackName,
+            fallbackCoverUrl = fallbackCoverUrl
+        ) ?: return null
+        val enrichedTracks = extracted.tracks.map { applySavedCache(it, extracted.coverUrl) }
+        val detectedLang = spotifyService.detectPlaylistLanguageFromTracks(extracted.name, enrichedTracks)
+            .takeIf { it != "all" }
+            ?.replaceFirstChar { it.uppercase(Locale.US) }
+        val pl = Playlist(
+            id = "glob-pl-$playlistId",
+            name = extracted.name,
+            description = extracted.description,
+            coverUrl = extracted.coverUrl ?: enrichedTracks.firstOrNull()?.imageUrl,
+            accentColor = 0xFF8B5CF6L,
+            isYouTubeMusic = true,
+            youtubePlaylistId = playlistId,
+            youtubeUrl = "https://music.youtube.com/playlist?list=$playlistId",
+            sourceNote = "${enrichedTracks.size} tracks · Isai Catalog · Ad-Free",
+            songs = enrichedTracks,
+            language = detectedLang,
+            category = spotifyService.inferCategoryFromPlaylistName(extracted.name)
+        )
+        directoryCache[pl.id] = pl
+        return pl
     }
 
     suspend fun loadDirectoryPlaylist(dirId: String, forceRefresh: Boolean = false): Playlist? {
@@ -572,6 +933,103 @@ class MusicRepository(
         return playlist
     }
 
+    suspend fun importYouTubeMusicUrl(input: String): Playlist? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+
+        val playlistId = youTubeMusicService.parsePlaylistId(trimmed)
+        if (playlistId != null) {
+            val extracted = youTubeMusicService.fetchPlaylistById(playlistId)
+            if (extracted != null && extracted.tracks.isNotEmpty()) {
+                val cover = extracted.coverUrl ?: extracted.tracks.firstOrNull()?.imageUrl
+                val detectedFromMeta = spotifyService.detectPlaylistLanguageFromTracks(extracted.name, extracted.tracks)
+                val detectedLang = if (detectedFromMeta != "all") {
+                    detectedFromMeta
+                } else {
+                    detectLanguageBySamplingJioSaavn(extracted.tracks)
+                }
+                val displayLang = detectedLang.takeIf { it != "all" }
+                    ?.replaceFirstChar { it.uppercase(Locale.US) }
+                val detectedCategory = spotifyService.inferCategoryFromPlaylistName(extracted.name)
+                val taggedTracks = if (detectedLang != "all") {
+                    extracted.tracks.map { it.copy(language = detectedLang) }
+                } else {
+                    extracted.tracks
+                }
+                val enrichedTracks = taggedTracks.map { applySavedCache(it, cover) }
+                val langSuffix = displayLang?.let { " · $it" }.orEmpty()
+                val playlist = Playlist(
+                    id = "ytm-imp-$playlistId-${System.currentTimeMillis()}",
+                    name = extracted.name,
+                    description = "${enrichedTracks.size} tracks$langSuffix · Isai Library",
+                    coverUrl = cover,
+                    accentColor = 0xFFFF0033L,
+                    isYouTubeMusic = true,
+                    youtubePlaylistId = playlistId,
+                    youtubeUrl = "https://music.youtube.com/playlist?list=$playlistId",
+                    sourceNote = "${enrichedTracks.size} tracks$langSuffix · Ad-Free",
+                    songs = enrichedTracks,
+                    language = displayLang,
+                    category = detectedCategory
+                )
+                dao.upsertPlaylist(CustomPlaylistEntity.fromPlaylist(playlist))
+                hydratePlaylistArtwork(playlist.songs, playlist.coverUrl, maxToFetch = 12, playlistId = playlist.id)
+                return playlist
+            }
+        }
+
+        val videoId = youTubeMusicService.parseVideoId(trimmed)
+        if (videoId != null) {
+            val singleSong = youTubeMusicService.fetchSingleTrackFromUrl(trimmed)
+            if (singleSong != null) {
+                val resolved = runCatching { resolvePlayableSong(singleSong) }.getOrDefault(singleSong)
+                val related = searchSongs("${singleSong.title} ${singleSong.artist}", singleSong.language, 15)
+                val tracks = TamilMatching.deduplicateSongs(listOf(resolved) + related)
+                val playlist = Playlist(
+                    id = "ytm-imp-$videoId-${System.currentTimeMillis()}",
+                    name = "${singleSong.title} · Track Radio",
+                    description = "Synced track radio · Plays ad-free in Isai",
+                    coverUrl = resolved.imageUrl.ifBlank { singleSong.imageUrl },
+                    accentColor = 0xFFFF0033L,
+                    isYouTubeMusic = true,
+                    youtubePlaylistId = videoId,
+                    youtubeUrl = "https://music.youtube.com/watch?v=$videoId",
+                    sourceNote = "${tracks.size} tracks · Ad-Free",
+                    songs = tracks,
+                    language = singleSong.language.replaceFirstChar { it.uppercase(Locale.US) }
+                )
+                dao.upsertPlaylist(CustomPlaylistEntity.fromPlaylist(playlist))
+                return playlist
+            }
+        }
+
+        val matchedDir = youtubeDirectoryItems.firstOrNull {
+            it.name.contains(trimmed, ignoreCase = true) || trimmed.contains(it.name, ignoreCase = true)
+        }
+        if (matchedDir != null) {
+            return loadYouTubeDirectoryPlaylist(matchedDir.id)
+        }
+
+        if (playlistId != null || videoId != null) {
+            return null
+        }
+
+        val songs = searchSongs(trimmed, "all", 25)
+        if (songs.isEmpty()) return null
+        val playlist = Playlist(
+            id = "ytm-mix-${System.currentTimeMillis()}",
+            name = "$trimmed · Mix",
+            description = "Curated mix for \"$trimmed\" · Ad-free playback.",
+            coverUrl = songs.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl ?: TamilCatalogData.COVER_TRENDING,
+            accentColor = 0xFFFF0033L,
+            isYouTubeMusic = true,
+            sourceNote = "${songs.size} tracks · Ad-Free",
+            songs = songs
+        )
+        dao.upsertPlaylist(CustomPlaylistEntity.fromPlaylist(playlist))
+        return playlist
+    }
+
     suspend fun getArtistProfile(artistName: String): ArtistProfile {
         val cleanName = artistName.trim().ifBlank { "Anirudh Ravichander" }
         val spotlight = TamilCatalogData.COMPOSER_SPOTLIGHTS.firstOrNull {
@@ -679,9 +1137,14 @@ class MusicRepository(
             }
         }
 
-        val isSpotifyTrack = song.id.startsWith("sp_") || song.sourceType == "spotify-catalog"
+        val isCatalogMetadataTrack = song.id.startsWith("sp_") ||
+            song.id.startsWith("ytm_") ||
+            song.id.startsWith("glob_") ||
+            song.sourceType == "spotify-catalog" ||
+            song.sourceType == "ytmusic-catalog" ||
+            song.sourceType == "global-catalog"
         val primaryLang = song.language.trim().lowercase(Locale.US).ifBlank { "all" }
-        val langPasses = if (isSpotifyTrack && primaryLang != "all" && primaryLang != "any") {
+        val langPasses = if (isCatalogMetadataTrack && primaryLang != "all" && primaryLang != "any" && primaryLang != "global") {
             listOf(primaryLang, "all")
         } else {
             listOf(primaryLang)
@@ -826,7 +1289,8 @@ class MusicRepository(
         val existing = current.firstOrNull {
             it.id == playlist.id ||
                 it.id == "saved-${playlist.id}" ||
-                (!playlist.spotifyPlaylistId.isNullOrBlank() && it.spotifyPlaylistId == playlist.spotifyPlaylistId)
+                (!playlist.spotifyPlaylistId.isNullOrBlank() && it.spotifyPlaylistId == playlist.spotifyPlaylistId) ||
+                (!playlist.youtubePlaylistId.isNullOrBlank() && it.youtubePlaylistId == playlist.youtubePlaylistId)
         }
         return if (existing != null) {
             dao.deletePlaylistById(existing.id)
@@ -835,7 +1299,8 @@ class MusicRepository(
             val savedId = if (
                 playlist.id.startsWith("saved-") ||
                 playlist.id.startsWith("custom-") ||
-                playlist.id.startsWith("sp-imp-")
+                playlist.id.startsWith("sp-imp-") ||
+                playlist.id.startsWith("ytm-imp-")
             ) {
                 playlist.id
             } else {

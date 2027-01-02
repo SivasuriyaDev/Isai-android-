@@ -91,6 +91,10 @@ data class PersistedSoundEngineConfig(
     }
 }
 
+enum class AppThemeMode {
+    DARK, LIGHT, SYSTEM
+}
+
 class DspPreferencesStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -101,6 +105,18 @@ class DspPreferencesStore(private val context: Context) {
         private val KEY_RESUME_SNAPSHOT = stringPreferencesKey("resume_playback_v2")
         private val KEY_LAST_POSITION_MS = longPreferencesKey("last_position_ms_v2")
         private val KEY_SOUND_ENGINE_CONFIG = stringPreferencesKey("sound_engine_config_v1")
+        private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode_v1")
+    }
+
+    val themeModeFlow: Flow<AppThemeMode> = context.isaiDataStore.data.map { prefs ->
+        val raw = prefs[KEY_THEME_MODE] ?: return@map AppThemeMode.DARK
+        runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.DARK)
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.isaiDataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = mode.name
+        }
     }
 
     val dspStateFlow: Flow<DspState> = context.isaiDataStore.data.map { prefs ->

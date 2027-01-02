@@ -89,7 +89,7 @@ class SoundAliveController(private val context: Context) {
      */
     fun attachToSession(audioSessionId: Int, config: SoundEngineConfig) {
         if (audioSessionId == 0) return
-        if (audioSessionId == currentSessionId && equalizer != null) {
+        if (audioSessionId == currentSessionId) {
             applyConfig(config)
             return
         }
@@ -97,30 +97,14 @@ class SoundAliveController(private val context: Context) {
         release()
         currentSessionId = audioSessionId
 
-        // Notify system audio effect manager (required for Samsung Dolby Atmos & SoundAlive integration)
-        broadcastAudioSessionControl(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, audioSessionId)
-
-        // Probe Samsung SemSoundAlive if requested
-        if (config.useSamsungSoundAliveIfAvailable && isSamsungSoundAliveAvailable()) {
+        // Notify system audio effect manager only when effects or Samsung SoundAlive are needed
+        val valid = config.validated()
+        if (valid.useSamsungSoundAliveIfAvailable && isSamsungSoundAliveAvailable()) {
+            broadcastAudioSessionControl(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, audioSessionId)
             tryAttachSemSoundAlive(audioSessionId)
+        } else if (valid.eqEnabled || valid.smartVolumeEnabled) {
+            broadcastAudioSessionControl(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION, audioSessionId)
         }
-
-        // Attach standard AudioFX chain (works reliably on every Android device including One UI)
-        runCatching {
-            equalizer = Equalizer(0, audioSessionId)
-        }.onFailure { Log.w(TAG, "Equalizer init failed: ${it.message}") }
-
-        runCatching {
-            bassBoost = BassBoost(0, audioSessionId)
-        }.onFailure { Log.w(TAG, "BassBoost init failed: ${it.message}") }
-
-        runCatching {
-            virtualizer = Virtualizer(0, audioSessionId)
-        }.onFailure { Log.w(TAG, "Virtualizer init failed: ${it.message}") }
-
-        runCatching {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId)
-        }.onFailure { Log.w(TAG, "LoudnessEnhancer init failed: ${it.message}") }
 
         activeBackendName = if (semSoundAliveInstance != null) {
             "Samsung SemSoundAlive + AudioFX"
@@ -128,7 +112,39 @@ class SoundAliveController(private val context: Context) {
             "Standard Android AudioFX"
         }
 
-        applyConfig(config)
+        applyConfig(valid)
+    }
+
+    private fun ensureEqualizer(): Equalizer? {
+        if (equalizer != null || currentSessionId == 0) return equalizer
+        return runCatching { Equalizer(0, currentSessionId) }
+            .onFailure { Log.w(TAG, "Equalizer init failed: ${it.message}") }
+            .getOrNull()
+            .also { equalizer = it }
+    }
+
+    private fun ensureBassBoost(): BassBoost? {
+        if (bassBoost != null || currentSessionId == 0) return bassBoost
+        return runCatching { BassBoost(0, currentSessionId) }
+            .onFailure { Log.w(TAG, "BassBoost init failed: ${it.message}") }
+            .getOrNull()
+            .also { bassBoost = it }
+    }
+
+    private fun ensureVirtualizer(): Virtualizer? {
+        if (virtualizer != null || currentSessionId == 0) return virtualizer
+        return runCatching { Virtualizer(0, currentSessionId) }
+            .onFailure { Log.w(TAG, "Virtualizer init failed: ${it.message}") }
+            .getOrNull()
+            .also { virtualizer = it }
+    }
+
+    private fun ensureLoudnessEnhancer(): LoudnessEnhancer? {
+        if (loudnessEnhancer != null || currentSessionId == 0) return loudnessEnhancer
+        return runCatching { LoudnessEnhancer(currentSessionId) }
+            .onFailure { Log.w(TAG, "LoudnessEnhancer init failed: ${it.message}") }
+            .getOrNull()
+            .also { loudnessEnhancer = it }
     }
 
     /**
@@ -137,11 +153,11 @@ class SoundAliveController(private val context: Context) {
     fun applyConfig(config: SoundEngineConfig) {
         val valid = config.validated()
 
-        // 1. Equalizer
-        equalizer?.let { eq ->
-            runCatching {
-                eq.enabled = valid.eqEnabled
-                if (valid.eqEnabled) {
+        // 1. Equalizer (lazy attach/release to avoid idle AudioFlinger slots)
+        if (valid.eqEnabled) {
+            ensureEqualizer()?.let { eq ->
+                runCatching {
+                    eq.enabled = true
                     val numBands = eq.numberOfBands.toInt()
                     val range = eq.bandLevelRange
                     val minMb = range[0]
@@ -165,40 +181,72 @@ class SoundAliveController(private val context: Context) {
                             eq.setBandLevel(band.toShort(), targetMb)
                         }
                     }
-                }
-            }.onFailure { Log.w(TAG, "EQ apply error: ${it.message}") }
+                }.onFailure { Log.w(TAG, "EQ apply error: ${it.message}") }
+            }
+        } else {
+            equalizer?.let { eq ->
+                runCatching { eq.enabled = false }
+            }
         }
 
         // 2. BassBoost
-        bassBoost?.let { bb ->
-            runCatching {
-                val enableBass = valid.eqEnabled && valid.bassBoostStrength > 0
-                bb.enabled = enableBass
-                if (enableBass && bb.strengthSupported) {
-                    bb.setStrength(valid.bassBoostStrength)
+        val enableBass = valid.eqEnabled && valid.bassBoostStrength > 0
+        if (enableBass) {
+            ensureBassBoost()?.let { bb ->
+                runCatching {
+                    bb.enabled = true
+                    if (bb.strengthSupported) {
+                        bb.setStrength(valid.bassBoostStrength)
+                    }
+                }.onFailure { Log.w(TAG, "BassBoost apply error: ${it.message}") }
+            }
+        } else {
+            bassBoost?.let { bb ->
+                runCatching {
+                    bb.enabled = false
+                    bb.release()
                 }
-            }.onFailure { Log.w(TAG, "BassBoost apply error: ${it.message}") }
+                bassBoost = null
+            }
         }
 
         // 3. 3D Virtualizer
-        virtualizer?.let { virt ->
-            runCatching {
-                val enableVirt = valid.eqEnabled && valid.virtualizerStrength > 0
-                virt.enabled = enableVirt
-                if (enableVirt && virt.strengthSupported) {
-                    virt.setStrength(valid.virtualizerStrength)
+        val enableVirt = valid.eqEnabled && valid.virtualizerStrength > 0
+        if (enableVirt) {
+            ensureVirtualizer()?.let { virt ->
+                runCatching {
+                    virt.enabled = true
+                    if (virt.strengthSupported) {
+                        virt.setStrength(valid.virtualizerStrength)
+                    }
+                }.onFailure { Log.w(TAG, "Virtualizer apply error: ${it.message}") }
+            }
+        } else {
+            virtualizer?.let { virt ->
+                runCatching {
+                    virt.enabled = false
+                    virt.release()
                 }
-            }.onFailure { Log.w(TAG, "Virtualizer apply error: ${it.message}") }
+                virtualizer = null
+            }
         }
 
         // 4. Smart Volume (LoudnessEnhancer)
-        loudnessEnhancer?.let { le ->
-            runCatching {
-                le.enabled = valid.smartVolumeEnabled
-                if (valid.smartVolumeEnabled) {
+        if (valid.smartVolumeEnabled) {
+            ensureLoudnessEnhancer()?.let { le ->
+                runCatching {
+                    le.enabled = true
                     le.setTargetGain(valid.smartVolumeTargetGainMb)
+                }.onFailure { Log.w(TAG, "SmartVolume apply error: ${it.message}") }
+            }
+        } else {
+            loudnessEnhancer?.let { le ->
+                runCatching {
+                    le.enabled = false
+                    le.release()
                 }
-            }.onFailure { Log.w(TAG, "SmartVolume apply error: ${it.message}") }
+                loudnessEnhancer = null
+            }
         }
     }
 
@@ -206,7 +254,7 @@ class SoundAliveController(private val context: Context) {
      * Returns equalizer band frequencies and current millibel levels for UI binding.
      */
     fun getBandInfoList(): List<EqBandInfo> {
-        val eq = equalizer ?: return emptyList()
+        val eq = ensureEqualizer() ?: return emptyList()
         return runCatching {
             val range = eq.bandLevelRange
             (0 until eq.numberOfBands.toInt()).map { idx ->

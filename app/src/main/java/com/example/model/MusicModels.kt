@@ -51,6 +51,8 @@ data class Song(
     val previewUrl: String = "",
     val spotifyTrackId: String? = null,
     val spotifyUrl: String? = null,
+    val youtubeTrackId: String? = null,
+    val youtubeUrl: String? = null,
     val sourceType: String = "spotify-catalog",
     val sourceLabel: String = "Full Track Ready",
     val bitrateLabel: String? = null,
@@ -67,10 +69,13 @@ data class Playlist(
     val isAuto: Boolean = false,
     val isDailyMix: Boolean = false,
     val isSpotifyMatched: Boolean = false,
+    val isYouTubeMusic: Boolean = false,
     val dailyDateKey: String? = null,
     val badgeLabel: String? = null,
     val spotifyPlaylistId: String? = null,
     val spotifyUrl: String? = null,
+    val youtubePlaylistId: String? = null,
+    val youtubeUrl: String? = null,
     val sourceNote: String? = null,
     val autoRule: AutoPlaylistRule? = null,
     val songs: List<Song> = emptyList(),
@@ -91,6 +96,21 @@ data class SpotifyDirectoryItem(
     val estimatedTracks: Int,
     val official: Boolean,
     val language: String = "Tamil"
+)
+
+data class YouTubeMusicDirectoryItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val category: String,
+    val accentColor: Long,
+    val coverUrl: String,
+    val youtubePlaylistId: String = "",
+    val searchQuery: String,
+    val estimatedTracks: Int,
+    val language: String = "Tamil",
+    val regionCode: String = "IN",
+    val isChart: Boolean = false
 )
 
 data class ComposerSpotlight(

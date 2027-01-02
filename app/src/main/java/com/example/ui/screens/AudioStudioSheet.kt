@@ -160,17 +160,19 @@ fun AudioStudioDialog(
     var selectedSectionTab by remember { mutableIntStateOf(0) }
     var showAdaptWizard by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        NativeDspBridge.setTelemetryEnabled(true)
-        onDispose {
-            NativeDspBridge.setTelemetryEnabled(false)
-        }
-    }
-
     LaunchedEffect(playback.isPlaying) {
-        telemetry = NativeDspBridge.readTelemetry()
-        while (playback.isPlaying) {
-            delay(66L)
+        if (playback.isPlaying) {
+            NativeDspBridge.setTelemetryEnabled(true)
+            try {
+                while (playback.isPlaying) {
+                    telemetry = NativeDspBridge.readTelemetry()
+                    delay(100L)
+                }
+            } finally {
+                NativeDspBridge.setTelemetryEnabled(false)
+            }
+        } else {
+            NativeDspBridge.setTelemetryEnabled(false)
             telemetry = NativeDspBridge.readTelemetry()
         }
     }

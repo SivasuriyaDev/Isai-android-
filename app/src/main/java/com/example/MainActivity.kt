@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,14 +26,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -57,7 +59,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,6 +72,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.AppThemeMode
 import com.example.model.Playlist
 import com.example.ui.MainViewModel
 import com.example.ui.components.MiniPlayerBar
@@ -82,21 +87,17 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImportSpotifyDialog
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlaylistDetailScreen
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.IsaiStreamTheme
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianCard
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.IsaiTheme
 import kotlinx.serialization.Serializable
 
 @Serializable object HomeRoute
 @Serializable object SearchRoute
-@Serializable object ExploreRoute
 @Serializable object LibraryRoute
+@Serializable object ProfileRoute
+@Serializable object ExploreRoute
 @Serializable object PlaylistDetailRoute
 @Serializable object ArtistDetailRoute
 
@@ -116,13 +117,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
         setContent {
-            IsaiStreamTheme {
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val useDarkTheme = when (themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> systemDark
+            }
+            IsaiStreamTheme(darkTheme = useDarkTheme) {
                 IsaiStreamRoot(viewModel = viewModel)
             }
         }
@@ -137,6 +145,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun IsaiStreamRoot(viewModel: MainViewModel) {
+    val colors = IsaiTheme.colors
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -210,7 +219,6 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
         }
     }
 
-    // Request POST_NOTIFICATIONS cleanly once when user begins first playback on API 33+
     LaunchedEffect(playback.isPlaying) {
         if (playback.isPlaying && !askedNotifOnce && Build.VERSION.SDK_INT >= 33) {
             askedNotifOnce = true
@@ -234,8 +242,8 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
         listOf(
             TopTabItem("Home", Icons.Rounded.Home, Icons.Outlined.Home, HomeRoute, "nav_home"),
             TopTabItem("Search", Icons.Rounded.Search, Icons.Outlined.Search, SearchRoute, "nav_search"),
-            TopTabItem("Explore", Icons.Rounded.Explore, Icons.Outlined.Explore, ExploreRoute, "nav_explore"),
-            TopTabItem("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, LibraryRoute, "nav_library")
+            TopTabItem("Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, LibraryRoute, "nav_library"),
+            TopTabItem("Profile", Icons.Rounded.Person, Icons.Outlined.Person, ProfileRoute, "nav_profile")
         )
     }
 
@@ -243,6 +251,14 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
     val currentDest = navBackStackEntry?.destination
     val hasMiniPlayer = playback.currentSong != null
     val bottomListPadding = if (hasMiniPlayer) 96.dp else 20.dp
+
+    fun navigateTopTab(routeObj: Any) {
+        navController.navigate(routeObj) {
+            popUpTo<HomeRoute> { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     fun openPlaylistScreen(playlist: Playlist) {
         viewModel.openLocalPlaylist(playlist)
@@ -254,6 +270,11 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
         navController.navigate(PlaylistDetailRoute) { launchSingleTop = true }
     }
 
+    fun openGlobalChartPlaylistScreen(dirId: String) {
+        viewModel.openYouTubeDirectoryPlaylist(dirId)
+        navController.navigate(PlaylistDetailRoute) { launchSingleTop = true }
+    }
+
     fun openArtistScreen(artistName: String) {
         viewModel.openArtist(artistName)
         navController.navigate(ArtistDetailRoute) { launchSingleTop = true }
@@ -262,12 +283,12 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(colors.background)
     ) {
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            containerColor = ObsidianBackground,
+            containerColor = colors.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
@@ -275,7 +296,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0B0B0B))
+                            .background(colors.navBarBg)
                             .navigationBarsPadding()
                     ) {
                         if (hasMiniPlayer) {
@@ -289,12 +310,13 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 onNext = { viewModel.playback.skipNext() },
                                 onOpenDsp = { viewModel.setShowDspStudio(true) },
                                 modifier = Modifier
-                                    .background(ObsidianBackground)
-                                    .padding(bottom = 4.dp)
+                                    .background(Color.Transparent)
+                                    .padding(top = 4.dp, bottom = 6.dp)
                             )
                         }
+                        HorizontalDivider(color = colors.border, thickness = 0.8.dp)
                         NavigationBar(
-                            containerColor = Color(0xFF0B0B0B),
+                            containerColor = colors.navBarBg,
                             tonalElevation = 0.dp,
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
@@ -302,31 +324,32 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 val selected = when (tab.routeObj) {
                                     is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                     is SearchRoute -> currentDest?.hasRoute<SearchRoute>() == true
-                                    is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                     is LibraryRoute -> currentDest?.hasRoute<LibraryRoute>() == true
+                                    is ProfileRoute -> currentDest?.hasRoute<ProfileRoute>() == true
                                     else -> false
                                 }
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = {
-                                        navController.navigate(tab.routeObj) {
-                                            popUpTo<HomeRoute> { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onClick = { navigateTopTab(tab.routeObj) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = tab.label
                                         )
                                     },
-                                    label = { Text(tab.label, maxLines = 1) },
+                                    label = {
+                                        Text(
+                                            tab.label,
+                                            maxLines = 1,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = TextPrimary,
-                                        selectedTextColor = TextPrimary,
-                                        unselectedIconColor = TextSecondary,
-                                        unselectedTextColor = TextSecondary,
+                                        selectedIconColor = colors.navSelected,
+                                        selectedTextColor = colors.navSelected,
+                                        unselectedIconColor = colors.navUnselected,
+                                        unselectedTextColor = colors.navUnselected,
                                         indicatorColor = Color.Transparent
                                     ),
                                     modifier = Modifier.testTag(tab.testTag)
@@ -344,7 +367,7 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = Color(0xFF0B0B0B),
+                        containerColor = colors.navBarBg,
                         modifier = Modifier
                             .fillMaxHeight()
                             .statusBarsPadding()
@@ -354,19 +377,13 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                             val selected = when (tab.routeObj) {
                                 is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                 is SearchRoute -> currentDest?.hasRoute<SearchRoute>() == true
-                                is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                 is LibraryRoute -> currentDest?.hasRoute<LibraryRoute>() == true
+                                is ProfileRoute -> currentDest?.hasRoute<ProfileRoute>() == true
                                 else -> false
                             }
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.routeObj) {
-                                        popUpTo<HomeRoute> { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
+                                onClick = { navigateTopTab(tab.routeObj) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -375,10 +392,10 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 },
                                 label = { Text(tab.label, maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = TextPrimary,
-                                    selectedTextColor = TextPrimary,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary,
+                                    selectedIconColor = colors.navSelected,
+                                    selectedTextColor = colors.navSelected,
+                                    unselectedIconColor = colors.navUnselected,
+                                    unselectedTextColor = colors.navUnselected,
                                     indicatorColor = Color.Transparent
                                 ),
                                 modifier = Modifier.testTag(tab.testTag)
@@ -399,14 +416,13 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 bottomContentPadding = bottomListPadding,
                                 onOpenPlaylist = ::openPlaylistScreen,
                                 onOpenDirectoryPlaylist = ::openDirectoryPlaylistScreen,
+                                onOpenGlobalChartPlaylist = ::openGlobalChartPlaylistScreen,
                                 onOpenArtist = ::openArtistScreen,
+                                onNavigateSearch = { navigateTopTab(SearchRoute) },
                                 onNavigateExplore = {
-                                    navController.navigate(ExploreRoute) {
-                                        popUpTo<HomeRoute> { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
+                                    navController.navigate(ExploreRoute) { launchSingleTop = true }
+                                },
+                                onNavigateLibrary = { navigateTopTab(LibraryRoute) }
                             )
                         }
 
@@ -414,16 +430,15 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                             SearchScreen(
                                 viewModel = viewModel,
                                 bottomContentPadding = bottomListPadding,
-                                onOpenArtist = ::openArtistScreen
-                            )
-                        }
-
-                        composable<ExploreRoute> {
-                            ExploreSpotifyScreen(
-                                viewModel = viewModel,
-                                bottomContentPadding = bottomListPadding,
-                                onOpenDirectoryPlaylist = ::openDirectoryPlaylistScreen,
-                                onOpenPlaylist = ::openPlaylistScreen
+                                onOpenArtist = ::openArtistScreen,
+                                onOpenSpotifyDirectory = {
+                                    navController.navigate(ExploreRoute) { launchSingleTop = true }
+                                },
+                                onOpenGlobalChart = ::openGlobalChartPlaylistScreen,
+                                onOpenSearchPlaylist = { pl ->
+                                    viewModel.openPlaylistFromSearch(pl)
+                                    navController.navigate(PlaylistDetailRoute) { launchSingleTop = true }
+                                }
                             )
                         }
 
@@ -448,6 +463,29 @@ private fun IsaiStreamRoot(viewModel: MainViewModel) {
                                 onSaveAllOfflineLocal = {
                                     folderExportLauncher.launch(null)
                                 }
+                            )
+                        }
+
+                        composable<ProfileRoute> {
+                            ProfileScreen(
+                                viewModel = viewModel,
+                                bottomContentPadding = bottomListPadding,
+                                onOpenExploreDirectory = {
+                                    navController.navigate(ExploreRoute) { launchSingleTop = true }
+                                },
+                                onPickLocalAudioFiles = {
+                                    audioPickerLauncher.launch(arrayOf("audio/*"))
+                                }
+                            )
+                        }
+
+                        composable<ExploreRoute> {
+                            ExploreSpotifyScreen(
+                                viewModel = viewModel,
+                                bottomContentPadding = bottomListPadding,
+                                onBack = { navController.popBackStack() },
+                                onOpenDirectoryPlaylist = ::openDirectoryPlaylistScreen,
+                                onOpenPlaylist = ::openPlaylistScreen
                             )
                         }
 

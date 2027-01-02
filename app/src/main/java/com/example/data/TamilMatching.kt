@@ -180,7 +180,7 @@ object TamilMatching {
             .replace(FEAT_PARENS_REGEX, " ")
             .replace(FEAT_BRACKETS_REGEX, " ")
             .replace(SOUNDTRACK_DASH_REGEX, " ")
-            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -254,7 +254,7 @@ object TamilMatching {
                 .replace(" ", "")
             val fallbackRaw = cleanSpotifyTrackTitle(song.title)
                 .lowercase(Locale.US)
-                .replace(Regex("[^a-z0-9]"), "")
+                .replace(Regex("[^\\p{L}\\p{N}]"), "")
             val titleKey = baseNorm.ifBlank { fallbackRaw }.ifBlank { song.id.lowercase(Locale.US) }
             val primaryArtist = normalizeTransliteratedText(
                 song.artist.split(Regex(",|&|\\bfeat\\.?\\b|\\bft\\.?\\b|\\|", RegexOption.IGNORE_CASE))
@@ -273,18 +273,34 @@ object TamilMatching {
                 val betterTitle = existing.title.contains("(from ", ignoreCase = true) &&
                     !song.title.contains("(from ", ignoreCase = true)
                 val bestArt = preferTrackArtwork(existing.imageUrl, song.imageUrl)
+                val mergedSpotifyId = existing.spotifyTrackId ?: song.spotifyTrackId
+                val mergedSpotifyUrl = existing.spotifyUrl ?: song.spotifyUrl
+                val mergedYtId = existing.youtubeTrackId ?: song.youtubeTrackId
+                val mergedYtUrl = existing.youtubeUrl ?: song.youtubeUrl
                 if (betterStream || betterTitle) {
                     unique[existingIdx] = song.copy(
                         imageUrl = bestArt,
                         streamUrl = if (songHasValidStream) song.streamUrl else existing.streamUrl,
                         bitrateLabel = if (songHasValidStream) (song.bitrateLabel ?: existing.bitrateLabel) else existing.bitrateLabel,
                         sourceType = if (songHasValidStream) song.sourceType else existing.sourceType,
-                        sourceLabel = if (songHasValidStream) song.sourceLabel else existing.sourceLabel
+                        sourceLabel = if (songHasValidStream) song.sourceLabel else existing.sourceLabel,
+                        spotifyTrackId = mergedSpotifyId,
+                        spotifyUrl = mergedSpotifyUrl,
+                        youtubeTrackId = mergedYtId,
+                        youtubeUrl = mergedYtUrl
                     )
-                } else if (bestArt != existing.imageUrl || (existing.durationSec <= 0 && song.durationSec > 0)) {
+                } else if (bestArt != existing.imageUrl ||
+                    (existing.durationSec <= 0 && song.durationSec > 0) ||
+                    (existing.spotifyTrackId == null && mergedSpotifyId != null) ||
+                    (existing.youtubeTrackId == null && mergedYtId != null)
+                ) {
                     unique[existingIdx] = existing.copy(
                         imageUrl = bestArt,
-                        durationSec = if (existing.durationSec > 0) existing.durationSec else song.durationSec
+                        durationSec = if (existing.durationSec > 0) existing.durationSec else song.durationSec,
+                        spotifyTrackId = mergedSpotifyId,
+                        spotifyUrl = mergedSpotifyUrl,
+                        youtubeTrackId = mergedYtId,
+                        youtubeUrl = mergedYtUrl
                     )
                 }
             }

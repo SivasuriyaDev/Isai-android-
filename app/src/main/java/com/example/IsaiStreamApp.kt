@@ -12,6 +12,7 @@ import com.example.data.JioSaavnService
 import com.example.data.MusicRepository
 import com.example.data.OfflineDownloadManager
 import com.example.data.SpotifyPlaylistService
+import com.example.data.YouTubeMusicService
 import com.example.data.local.DspPreferencesStore
 import com.example.data.local.IsaiDatabase
 import com.soundengine.player.SamsungStyleSoundEngine
@@ -39,6 +40,8 @@ class AppContainer(context: Context) {
 
     val spotifyPlaylistService by lazy { SpotifyPlaylistService() }
 
+    val youTubeMusicService by lazy { YouTubeMusicService() }
+
     val offlineDownloadManager by lazy {
         OfflineDownloadManager(context, dao, jioSaavnService, gaanaService)
     }
@@ -50,6 +53,7 @@ class AppContainer(context: Context) {
             jioSaavnService = jioSaavnService,
             gaanaService = gaanaService,
             spotifyService = spotifyPlaylistService,
+            youTubeMusicService = youTubeMusicService,
             offlineManager = offlineDownloadManager
         )
     }

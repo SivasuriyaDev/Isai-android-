@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -41,10 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -54,53 +53,106 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.Playlist
 import com.example.model.PlayingPlaylistContext
 import com.example.ui.MainViewModel
 import com.example.ui.components.CoverArt
 import com.example.ui.components.FilterChipBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackRow
-import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianCard
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.IsaiTheme
 
-private data class BrowseCategory(
+private data class TopGenreTile(
     val title: String,
     val query: String,
     val language: String,
-    val color1: Color,
-    val color2: Color
+    val darkColors: List<Color>,
+    val lightColors: List<Color>
 )
 
-private val MULTI_LANG_BROWSE_CATEGORIES = listOf(
-    BrowseCategory("Anirudh Hits", "Anirudh Ravichander", "tamil", Color(0xFF1DB954), Color(0xFF0A4721)),
-    BrowseCategory("A.R. Rahman", "A.R. Rahman Tamil", "tamil", Color(0xFFD97706), Color(0xFF5C2B04)),
-    BrowseCategory("Malayalam Hits", "Sushin Shyam Malayalam", "malayalam", Color(0xFF14B8A6), Color(0xFF0A4942)),
-    BrowseCategory("Telugu Tollywood", "Devi Sri Prasad Telugu", "telugu", Color(0xFFE11D48), Color(0xFF5F0A22)),
-    BrowseCategory("Kannada Sandalwood", "Kannada hits", "kannada", Color(0xFF8B5CF6), Color(0xFF35196E)),
-    BrowseCategory("English Top Pop", "The Weeknd Blinding Lights", "english", Color(0xFF0EA5E9), Color(0xFF083959)),
-    BrowseCategory("Yuvan Cult", "Yuvan Shankar Raja", "tamil", Color(0xFFF59E0B), Color(0xFF5E3902)),
-    BrowseCategory("90s Ilaiyaraaja", "Ilaiyaraaja", "tamil", Color(0xFFEC4899), Color(0xFF591038))
+private data class BrowseCategoryTile(
+    val title: String,
+    val query: String,
+    val language: String,
+    val opensDirectory: Boolean = false,
+    val globalChartId: String? = null
+)
+
+private val TOP_GENRE_TILES = listOf(
+    TopGenreTile(
+        title = "Kollywood Hits",
+        query = "Anirudh Ravichander",
+        language = "tamil",
+        darkColors = listOf(Color(0xFFC026D3), Color(0xFF9333EA)),
+        lightColors = listOf(Color(0xFFFB7185), Color(0xFFFCA5A5))
+    ),
+    TopGenreTile(
+        title = "Tamil Melodies",
+        query = "Harris Jayaraj",
+        language = "tamil",
+        darkColors = listOf(Color(0xFF38BDF8), Color(0xFF2563EB)),
+        lightColors = listOf(Color(0xFFFBBF24), Color(0xFFF59E0B))
+    ),
+    TopGenreTile(
+        title = "A.R. Rahman",
+        query = "A.R. Rahman",
+        language = "tamil",
+        darkColors = listOf(Color(0xFFF59E0B), Color(0xFFEA580C)),
+        lightColors = listOf(Color(0xFFA78BFA), Color(0xFF818CF8))
+    ),
+    TopGenreTile(
+        title = "Global & Indie Hits",
+        query = "The Weeknd",
+        language = "all",
+        darkColors = listOf(Color(0xFF6366F1), Color(0xFF4C1D95)),
+        lightColors = listOf(Color(0xFF5EEAD4), Color(0xFF2DD4BF))
+    )
+)
+
+private val BROWSE_ALL_TILES = listOf(
+    BrowseCategoryTile("India Top 50", "", "all", globalChartId = "ytm-india-charts"),
+    BrowseCategoryTile("Global Pop Hits", "", "all", globalChartId = "ytm-global-pop"),
+    BrowseCategoryTile("New Releases", "2025 hits", "all"),
+    BrowseCategoryTile("Hindi & Bollywood", "Arijit Singh hits", "hindi"),
+    BrowseCategoryTile("Punjabi & Desi", "Diljit Dosanjh", "punjabi"),
+    BrowseCategoryTile("Chill & Ambient", "Melody Rahman", "tamil"),
+    BrowseCategoryTile("90s Classics", "Ilaiyaraaja", "tamil"),
+    BrowseCategoryTile("Spotify Directory", "", "all", opensDirectory = true)
 )
 
 private val QUICK_SEARCH_CHIPS = listOf(
-    "Anirudh", "A.R. Rahman", "Sushin Shyam", "Devi Sri Prasad", "Yuvan", "Ilaiyaraaja", "Sid Sriram", "Weeknd"
+    "Anirudh", "A.R. Rahman", "Arijit Singh", "Sushin Shyam", "Diljit Dosanjh", "Devi Sri Prasad", "The Weeknd", "BTS"
+)
+
+private val UNIVERSAL_LANGUAGE_FILTERS = listOf(
+    "all" to "All Languages",
+    "tamil" to "Tamil",
+    "hindi" to "Hindi",
+    "malayalam" to "Malayalam",
+    "telugu" to "Telugu",
+    "kannada" to "Kannada",
+    "punjabi" to "Punjabi",
+    "bengali" to "Bengali",
+    "marathi" to "Marathi",
+    "english" to "English"
 )
 
 @Composable
 fun SearchScreen(
     viewModel: MainViewModel,
     bottomContentPadding: Dp,
-    onOpenArtist: (String) -> Unit
+    onOpenArtist: (String) -> Unit,
+    onOpenSpotifyDirectory: () -> Unit,
+    onOpenGlobalChart: (String) -> Unit,
+    onOpenSearchPlaylist: (Playlist) -> Unit
 ) {
+    val colors = IsaiTheme.colors
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchLanguage by viewModel.searchLanguage.collectAsStateWithLifecycle()
     val results by viewModel.searchResults.collectAsStateWithLifecycle()
+    val playlistResults by viewModel.playlistSearchResults.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
@@ -112,7 +164,7 @@ fun SearchScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(colors.background)
             .testTag("search_screen"),
         contentPadding = PaddingValues(bottom = bottomContentPadding)
     ) {
@@ -120,50 +172,56 @@ fun SearchScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color(0xFF163124), ObsidianBackground)
-                        )
-                    )
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Text(
-                    text = "Search Music",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary
+                    text = "Explore",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = colors.textPrimary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { viewModel.updateSearchQuery(it) },
                     placeholder = {
                         Text(
-                            text = "Tamil, Malayalam, Telugu, Kannada & English...",
-                            color = TextMuted
+                            text = "Search Spotify playlists or any song...",
+                            color = colors.textSecondary
                         )
                     },
                     leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFF121212))
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colors.textSecondary
+                        )
                     },
                     trailingIcon = {
                         if (isSearching) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = EmeraldPrimary
+                                color = colors.accentPrimary
                             )
                         } else if (query.isNotEmpty()) {
                             IconButton(
                                 onClick = { viewModel.updateSearchQuery("") },
                                 modifier = Modifier.testTag("search_clear_button")
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = Color(0xFF121212))
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.textSecondary
+                                )
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = {
@@ -172,17 +230,15 @@ fun SearchScreen(
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = Color.Black,
-                        unfocusedTextColor = Color.Black,
-                        focusedLeadingIconColor = Color.Black,
-                        unfocusedLeadingIconColor = Color.Black,
-                        focusedPlaceholderColor = Color(0xFF535353),
-                        unfocusedPlaceholderColor = Color(0xFF535353),
-                        cursorColor = EmeraldPrimary
+                        focusedContainerColor = colors.inputSurface,
+                        unfocusedContainerColor = colors.inputSurface,
+                        focusedBorderColor = colors.accentPrimary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedLeadingIconColor = colors.textPrimary,
+                        unfocusedLeadingIconColor = colors.textSecondary,
+                        cursorColor = colors.accentPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -191,82 +247,59 @@ fun SearchScreen(
             }
         }
 
-        // Language Filter Chips
-        item {
-            FilterChipBar(
-                items = listOf(
-                    "all" to "All Languages",
-                    "tamil" to "Tamil",
-                    "malayalam" to "Malayalam",
-                    "telugu" to "Telugu",
-                    "kannada" to "Kannada",
-                    "english" to "English"
-                ),
-                selectedId = searchLanguage,
-                onSelect = { viewModel.updateSearchLanguage(it) },
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-        }
-
-        // Quick Artist & Composer Search Chips
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(QUICK_SEARCH_CHIPS) { chip ->
-                    AssistChip(
-                        onClick = {
-                            viewModel.updateSearchQuery(chip, immediate = true)
-                            focusManager.clearFocus()
-                        },
-                        label = { Text(chip, style = MaterialTheme.typography.labelLarge) },
-                        shape = CircleShape,
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = ObsidianCard,
-                            labelColor = TextPrimary
-                        ),
-                        border = null
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
         if (query.isBlank()) {
+            // TOP GENRES 2x2 Gradient Grid matching reference
             item {
-                SectionHeader(title = "Browse Categories")
+                Spacer(modifier = Modifier.height(4.dp))
+                SectionHeader(title = "Top Genres", uppercase = true)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    MULTI_LANG_BROWSE_CATEGORIES.chunked(2).forEach { pair ->
+                    TOP_GENRE_TILES.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            pair.forEach { cat ->
+                            pair.forEach { genre ->
+                                val gradientColors = if (colors.isDark) genre.darkColors else genre.lightColors
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(86.dp)
+                                        .height(84.dp)
+                                        .shadow(if (colors.isDark) 4.dp else 6.dp, RoundedCornerShape(14.dp))
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Brush.linearGradient(listOf(cat.color1, cat.color2)))
+                                        .background(Brush.linearGradient(gradientColors))
                                         .clickable {
-                                            viewModel.updateSearchLanguage(cat.language)
-                                            viewModel.updateSearchQuery(cat.query, immediate = true)
+                                            viewModel.updateSearchLanguage(genre.language)
+                                            viewModel.updateSearchQuery(genre.query, immediate = true)
                                         }
-                                        .padding(14.dp)
-                                        .testTag("browse_cat_${cat.title.lowercase().replace(" ", "_")}"),
-                                    contentAlignment = Alignment.BottomStart
+                                        .testTag("browse_cat_${genre.title.lowercase().replace(" ", "_")}"),
+                                    contentAlignment = Alignment.Center
                                 ) {
+                                    // Subtle top-right diagonal highlight wave
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
+                                                    radius = 360f
+                                                )
+                                            )
+                                    )
                                     Text(
-                                        text = cat.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        text = genre.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
                                     )
                                 }
                             }
@@ -274,12 +307,142 @@ fun SearchScreen(
                     }
                 }
             }
+
+            // BROWSE ALL 2-column elevated tiles matching reference
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                SectionHeader(title = "Browse All", uppercase = true)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BROWSE_ALL_TILES.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { tile ->
+                                Surface(
+                                    onClick = {
+                                        when {
+                                            tile.globalChartId != null -> onOpenGlobalChart(tile.globalChartId)
+                                            tile.opensDirectory -> onOpenSpotifyDirectory()
+                                            else -> {
+                                                viewModel.updateSearchLanguage(tile.language)
+                                                viewModel.updateSearchQuery(tile.query, immediate = true)
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.card,
+                                    shadowElevation = if (colors.isDark) 0.dp else 3.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(54.dp)
+                                        .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                                        .testTag("browse_tile_${tile.title.lowercase().replace(" ", "_")}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = tile.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Quick Artist & Language Chips
+            item {
+                Spacer(modifier = Modifier.height(12.dp))
+                SectionHeader(title = "Artists & Languages", uppercase = true)
+                FilterChipBar(
+                    items = UNIVERSAL_LANGUAGE_FILTERS,
+                    selectedId = searchLanguage,
+                    onSelect = { viewModel.updateSearchLanguage(it) },
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(QUICK_SEARCH_CHIPS) { chip ->
+                        AssistChip(
+                            onClick = {
+                                viewModel.updateSearchQuery(chip, immediate = true)
+                                focusManager.clearFocus()
+                            },
+                            label = {
+                                Text(
+                                    chip,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp)
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = colors.chipContainer,
+                                labelColor = colors.textPrimary
+                            ),
+                            border = AssistChipDefaults.assistChipBorder(
+                                enabled = true,
+                                borderColor = colors.border
+                            )
+                        )
+                    }
+                }
+            }
         } else {
+            // Multi-language Filter Chips during active universal search
+            item {
+                FilterChipBar(
+                    items = UNIVERSAL_LANGUAGE_FILTERS,
+                    selectedId = searchLanguage,
+                    onSelect = { viewModel.updateSearchLanguage(it) },
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+
+            if (playlistResults.isNotEmpty()) {
+                item(key = "playlist_results_section") {
+                    SectionHeader(title = "Spotify Playlists (${playlistResults.size})", uppercase = true)
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(playlistResults, key = { it.id }) { pl ->
+                            SearchPlaylistCard(
+                                playlist = pl,
+                                onClick = { onOpenSearchPlaylist(pl) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+
             val topHit = results.firstOrNull()
             if (topHit != null) {
                 item {
                     SectionHeader(
                         title = "Top Result",
+                        uppercase = true,
                         actionLabel = "Save Mix",
                         onActionClick = { viewModel.saveSearchAsPlaylist(query, results) }
                     )
@@ -291,11 +454,13 @@ fun SearchScreen(
                                 PlayingPlaylistContext("search-$query", "Search: $query")
                             )
                         },
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF181818),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.card,
+                        shadowElevation = if (colors.isDark) 0.dp else 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -304,40 +469,53 @@ fun SearchScreen(
                             CoverArt(
                                 url = topHit.imageUrl,
                                 title = topHit.title,
-                                modifier = Modifier.size(68.dp),
-                                shape = RoundedCornerShape(6.dp)
+                                modifier = Modifier.size(66.dp),
+                                shape = RoundedCornerShape(10.dp)
                             )
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = topHit.title,
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = TextPrimary,
+                                    color = colors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = topHit.artist,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary,
+                                    color = colors.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Surface(shape = CircleShape, color = EmeraldPrimary.copy(alpha = 0.16f)) {
+                                    val (topSourceLabel, topSourceColor) = when {
+                                        topHit.spotifyTrackId != null || topHit.sourceType == "spotify-catalog" ->
+                                            "Spotify" to Color(0xFF1DB954)
+                                        topHit.id.startsWith("js_") || topHit.sourceType == "jiosaavn-aac" ->
+                                            "JioSaavn" to Color(0xFF2BF0D2)
+                                        topHit.id.startsWith("gn_") || topHit.sourceType == "gaana-catalog" || topHit.sourceType == "gaana-hls" ->
+                                            "Gaana" to Color(0xFFF97316)
+                                        else ->
+                                            (topHit.bitrateLabel ?: "Full Audio") to colors.accentPrimary
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = topSourceColor.copy(alpha = 0.14f)
+                                    ) {
                                         Text(
-                                            text = topHit.bitrateLabel ?: "320k Ready",
+                                            text = topSourceLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = EmeraldBright,
+                                            color = topSourceColor,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
-                                    Surface(shape = CircleShape, color = ObsidianBackground) {
+                                    Surface(shape = CircleShape, color = colors.inputSurface) {
                                         Text(
                                             text = topHit.album,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary,
+                                            color = colors.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -354,17 +532,22 @@ fun SearchScreen(
                                     )
                                 },
                                 shape = CircleShape,
-                                color = EmeraldPrimary,
+                                color = colors.accentPlayPill,
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.PlayArrow, "Play top result", tint = Color.Black, modifier = Modifier.size(28.dp))
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        "Play top result",
+                                        tint = colors.onAccentPlayPill,
+                                        modifier = Modifier.size(26.dp)
+                                    )
                                 }
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    SectionHeader(title = "Songs (${results.size})")
+                    SectionHeader(title = "Songs (${results.size})", uppercase = true)
                 }
             }
 
@@ -377,6 +560,8 @@ fun SearchScreen(
                     isLiked = likedIds.contains(song.id),
                     isOffline = offlineMap.containsKey(offlineKey),
                     isDownloading = activeDownloads.contains(song.id),
+                    showDuration = true,
+                    showSourceBadge = true,
                     onClick = {
                         viewModel.playSong(
                             song,
@@ -396,6 +581,103 @@ fun SearchScreen(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
+
+            if (!isSearching && results.isEmpty() && playlistResults.isEmpty()) {
+                item(key = "search_empty_state") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No songs or playlists found",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Try another song, artist, playlist name, or paste a playlist link.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun SearchPlaylistCard(
+    playlist: Playlist,
+    onClick: () -> Unit
+) {
+    val colors = IsaiTheme.colors
+    val badgeText = when {
+        playlist.isSpotifyMatched -> "Spotify"
+        !playlist.language.isNullOrBlank() -> playlist.language
+        else -> "Curated"
+    }
+    val badgeColor = if (playlist.isSpotifyMatched) Color(0xFF1DB954) else Color(0xFF2BF0D2)
+    val subtitleText = playlist.sourceNote?.takeIf { it.isNotBlank() }
+        ?: if (playlist.songs.isNotEmpty()) "${playlist.songs.size} tracks" else playlist.description
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = colors.card,
+        shadowElevation = if (colors.isDark) 0.dp else 3.dp,
+        modifier = Modifier
+            .width(142.dp)
+            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+            .testTag("search_playlist_${playlist.id}")
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(122.dp)
+            ) {
+                CoverArt(
+                    url = playlist.coverUrl,
+                    title = playlist.name,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(10.dp),
+                    accentColor = playlist.accentColor
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.76f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitleText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

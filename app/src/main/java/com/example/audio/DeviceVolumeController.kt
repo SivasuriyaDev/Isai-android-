@@ -101,11 +101,14 @@ class DeviceVolumeController(context: Context) {
         }
 
         runCatching {
-            appContext.contentResolver.registerContentObserver(
-                Settings.System.CONTENT_URI,
-                true,
-                settingsObserver
-            )
+            val musicVolumeUri = Settings.System.getUriFor("volume_music_speaker")
+            if (musicVolumeUri != null) {
+                appContext.contentResolver.registerContentObserver(
+                    musicVolumeUri,
+                    false,
+                    settingsObserver
+                )
+            }
         }
 
         runCatching {
@@ -118,7 +121,9 @@ class DeviceVolumeController(context: Context) {
         if (!updated.isMuted && updated.currentStep > updated.minStep) {
             lastNonZeroStep = updated.currentStep
         }
-        _volumeState.value = updated
+        if (updated != _volumeState.value) {
+            _volumeState.value = updated
+        }
     }
 
     fun setVolumeFraction(fraction: Float) {

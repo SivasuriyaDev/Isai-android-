@@ -29,6 +29,15 @@ data class JioSaavnSearchCandidate(
     val year: String = "2024"
 )
 
+data class JioSaavnPlaylistSummary(
+    val listId: String,
+    val name: String,
+    val imageUrl: String,
+    val trackCount: Int,
+    val language: String,
+    val subtitle: String
+)
+
 data class ResolvedAudioResult(
     val found: Boolean,
     val streamUrl: String = "",
@@ -185,7 +194,7 @@ class JioSaavnService {
 
         val langLower = cand.language.trim().lowercase(Locale.US)
         val reqLang = targetLanguage?.trim()?.lowercase(Locale.US)?.takeIf {
-            it.isNotBlank() && it != "all" && it != "any"
+            it.isNotBlank() && it != "all" && it != "any" && it != "global"
         }
         val candExplicitLangTag = TamilMatching.extractExplicitLanguageTag(cand.title)
         if (reqLang != null) {
@@ -386,9 +395,7 @@ class JioSaavnService {
         val out = ArrayList<Song>()
         for (c in candidates) {
             val cLang = c.language.trim().lowercase(Locale.US)
-            if (reqLang == "all") {
-                if (cLang.isNotBlank() && cLang !in SUPPORTED_LANGUAGES) continue
-            } else {
+            if (reqLang != "all" && reqLang != "any" && reqLang != "global") {
                 if (cLang.isNotBlank() && !cLang.equals(reqLang, ignoreCase = true)) continue
             }
             if (c.durationSec != null && c.durationSec < 45) continue
@@ -594,4 +601,127 @@ class JioSaavnService {
         resolutionCache[cacheKey] = miss
         return miss
     }
+
+    suspend fun searchPlaylists(query: String, limit: Int = 10): List<JioSaavnPlaylistSummary> =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isEmpty()) return@withContext emptyList()
+            try {
+                val encoded = URLEncoder.encode(clean, "UTF-8")
+                val safeLimit = limit.coerceIn(4, 20)
+                val endpoint =
+                    "https://www.jiosaavn.com/api.php?__call=search.getPlaylistResults&p=1&n=$safeLimit&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=$encoded"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6500
+                    readTimeout = 6500
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Referer", "https://www.jiosaavn.com/")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val trimmed = body.trim()
+                if (!trimmed.startsWith("{")) return@withContext emptyList()
+                val results = JSONObject(trimmed).optJSONArray("results") ?: return@withContext emptyList()
+                val out = ArrayList<JioSaavnPlaylistSummary>(results.length())
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val listId = item.optString("id").ifBlank { item.optString("listid") }.trim()
+                    val title = TamilMatching.decodeHtmlEntities(
+                        item.optString("title").ifBlank { item.optString("listname") }.trim()
+                    )
+                    if (listId.isEmpty() || title.isEmpty()) continue
+                    val image = item.optString("image").trim()
+                        .replace("150x150", "500x500")
+                        .replace(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                    val more = item.optJSONObject("more_info")
+                    val count = more?.optString("song_count")?.toIntOrNull()
+                        ?: item.optString("count").toIntOrNull()
+                        ?: 25
+                    val lang = more?.optString("language")?.ifBlank { item.optString("language") }
+                        ?.trim().orEmpty()
+                    val sub = TamilMatching.decodeHtmlEntities(
+                        item.optString("subtitle").ifBlank { more?.optString("firstname").orEmpty() }.trim()
+                    )
+                    out.add(
+                        JioSaavnPlaylistSummary(
+                            listId = listId,
+                            name = title,
+                            imageUrl = image,
+                            trackCount = count,
+                            language = lang,
+                            subtitle = sub
+                        )
+                    )
+                }
+                out
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+    suspend fun fetchPlaylistDetails(listId: String, fallbackName: String? = null): List<Song> =
+        withContext(Dispatchers.IO) {
+            val cleanId = listId.trim()
+            if (cleanId.isEmpty()) return@withContext emptyList()
+            try {
+                val encoded = URLEncoder.encode(cleanId, "UTF-8")
+                val endpoint =
+                    "https://www.jiosaavn.com/api.php?__call=playlist.getDetails&listid=$encoded&_format=json&_marker=0&api_version=4&ctx=web6dot0"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7500
+                    readTimeout = 7500
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Referer", "https://www.jiosaavn.com/")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val trimmed = body.trim()
+                if (!trimmed.startsWith("{")) return@withContext emptyList()
+                val root = JSONObject(trimmed)
+                val listArr = root.optJSONArray("list") ?: root.optJSONArray("songs") ?: return@withContext emptyList()
+                val wrapped = JSONObject().put("results", listArr).toString()
+                val candidates = parseSearchResults(wrapped)
+                val plTitle = TamilMatching.decodeHtmlEntities(
+                    root.optString("title").ifBlank { root.optString("listname") }.ifBlank { fallbackName ?: "Curated Mix" }
+                )
+                val out = candidates.mapNotNull { c ->
+                    if (c.durationSec != null && c.durationSec < 45) return@mapNotNull null
+                    val urls = decryptStreamUrls(c.encryptedMediaUrl, c.is320kbps)
+                    val streamUrl = listOf(urls["320"], urls["160"], urls["96"])
+                        .firstOrNull { !it.isNullOrBlank() && isAllowedJioSaavnCdnUrl(it) }
+                        .orEmpty()
+                    val format = when {
+                        !urls["320"].isNullOrBlank() && streamUrl == urls["320"] -> "320 kbps AAC"
+                        !urls["160"].isNullOrBlank() && streamUrl == urls["160"] -> "160 kbps AAC"
+                        streamUrl.isNotBlank() -> "96 kbps AAC"
+                        else -> null
+                    }
+                    val songLang = c.language.trim().lowercase(Locale.US).ifBlank { "tamil" }
+                    val composer = extractPrimaryArtist(c.music.ifBlank { c.artists })
+                        .ifBlank { "Isai Artist" }
+                    Song(
+                        id = "js_${c.id}",
+                        title = c.title,
+                        artist = c.artists.ifBlank { c.music.ifBlank { composer } },
+                        album = c.album.ifBlank { plTitle },
+                        composer = composer,
+                        year = c.year,
+                        durationSec = c.durationSec ?: 210,
+                        language = songLang,
+                        mood = TamilMatching.classifyTamilMood(c.title, c.album, c.artists, composer, c.year),
+                        imageUrl = c.artwork,
+                        streamUrl = streamUrl,
+                        sourceType = if (streamUrl.isNotBlank()) "jiosaavn-aac" else "spotify-catalog",
+                        sourceLabel = if (streamUrl.isNotBlank()) "High Quality Audio" else "Full Track Ready",
+                        bitrateLabel = format,
+                        isPreview = false
+                    )
+                }
+                TamilMatching.deduplicateSongs(out)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
 }

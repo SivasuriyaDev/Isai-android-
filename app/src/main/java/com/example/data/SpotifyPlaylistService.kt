@@ -2,10 +2,14 @@ package com.example.data
 
 import com.example.model.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 
 data class ExtractedSpotifyPlaylist(
@@ -229,7 +233,7 @@ class SpotifyPlaylistService {
                         spotifyTrackId = trackId,
                         spotifyUrl = trackId?.let { "https://open.spotify.com/track/$it" },
                         sourceType = "spotify-catalog",
-                        sourceLabel = "Full Track Ready"
+                        sourceLabel = "Spotify"
                     )
                 )
             }
@@ -243,6 +247,249 @@ class SpotifyPlaylistService {
             )
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    suspend fun fetchEmbedTrack(
+        spotifyTrackId: String
+    ): Song? = withContext(Dispatchers.IO) {
+        val cleanId = extractSpotifyTrackId(spotifyTrackId) ?: spotifyTrackId.trim()
+        if (cleanId.isEmpty()) return@withContext null
+        try {
+            val endpoint = "https://open.spotify.com/embed/track/$cleanId"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "text/html")
+            }
+            val code = conn.responseCode
+            val html = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                ""
+            }
+            conn.disconnect()
+
+            val match = NEXT_DATA_REGEX.find(html)
+            if (match != null) {
+                val root = JSONObject(match.groupValues[1])
+                val entity = root.optJSONObject("props")
+                    ?.optJSONObject("pageProps")
+                    ?.optJSONObject("state")
+                    ?.optJSONObject("data")
+                    ?.optJSONObject("entity")
+                if (entity != null) {
+                    val rawTitle = entity.optString("name").ifBlank { entity.optString("title") }
+                    val title = TamilMatching.cleanSpotifyTrackTitle(
+                        TamilMatching.decodeHtmlEntities(rawTitle)
+                    ).ifBlank { TamilMatching.decodeHtmlEntities(rawTitle) }
+                    if (title.isNotBlank()) {
+                        val artistsArr = entity.optJSONArray("artists")
+                        val artistNames = ArrayList<String>()
+                        if (artistsArr != null) {
+                            for (i in 0 until artistsArr.length()) {
+                                val aName = artistsArr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                                if (aName.isNotEmpty()) artistNames.add(TamilMatching.decodeHtmlEntities(aName))
+                            }
+                        }
+                        val artist = artistNames.joinToString(", ")
+                            .ifBlank { TamilMatching.decodeHtmlEntities(entity.optString("subtitle")) }
+                            .replace('\u00A0', ' ')
+                            .trim()
+                            .ifBlank { "Spotify Artist" }
+                        val coverUrl = entity.optJSONObject("visualIdentity")
+                            ?.optJSONArray("image")
+                            ?.optJSONObject(0)
+                            ?.optString("url")
+                            ?.ifBlank { null }
+                            ?: entity.optJSONObject("coverArt")
+                                ?.optJSONArray("sources")
+                                ?.optJSONObject(0)
+                                ?.optString("url")
+                                ?.ifBlank { null }
+                            ?: ""
+                        val album = entity.optJSONObject("albumOfTrack")?.optString("name")
+                            ?.let { TamilMatching.decodeHtmlEntities(it).trim() }
+                            ?.ifBlank { null }
+                            ?: "Spotify"
+                        val durMs = entity.optLong("duration", 210_000L)
+                        val durSec = if (durMs > 1000L) (durMs / 1000L).toInt().coerceIn(30, 1200) else 210
+                        val lang = inferLanguageFromPlaylistName("$title $artist")
+                        val composer = artist.substringBefore(",").trim()
+
+                        return@withContext Song(
+                            id = "sp_$cleanId",
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            composer = composer,
+                            year = "2025",
+                            durationSec = durSec,
+                            language = lang,
+                            mood = TamilMatching.classifyTamilMood(title, album, artist, composer, "2025"),
+                            imageUrl = coverUrl,
+                            streamUrl = "",
+                            previewUrl = "",
+                            spotifyTrackId = cleanId,
+                            spotifyUrl = "https://open.spotify.com/track/$cleanId",
+                            sourceType = "spotify-catalog",
+                            sourceLabel = "Spotify"
+                        )
+                    }
+                }
+            }
+
+            // Keyless Spotify oEmbed fallback
+            val oembedUrl = "https://open.spotify.com/oembed?url=${URLEncoder.encode("https://open.spotify.com/track/$cleanId", "UTF-8")}"
+            val oeConn = (URL(oembedUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+            }
+            if (oeConn.responseCode in 200..299) {
+                val oeJson = JSONObject(oeConn.inputStream.bufferedReader().use { it.readText() })
+                oeConn.disconnect()
+                val rawTitle = TamilMatching.decodeHtmlEntities(oeJson.optString("title")).trim()
+                if (rawTitle.isNotBlank()) {
+                    val title = TamilMatching.cleanSpotifyTrackTitle(rawTitle).ifBlank { rawTitle }
+                    val thumb = oeJson.optString("thumbnail_url").trim()
+                    return@withContext Song(
+                        id = "sp_$cleanId",
+                        title = title,
+                        artist = "Spotify Artist",
+                        album = "Spotify",
+                        composer = "Spotify Artist",
+                        year = "2025",
+                        durationSec = 210,
+                        language = inferLanguageFromPlaylistName(title),
+                        mood = TamilMatching.classifyTamilMood(title, "Spotify", ""),
+                        imageUrl = thumb,
+                        streamUrl = "",
+                        previewUrl = "",
+                        spotifyTrackId = cleanId,
+                        spotifyUrl = "https://open.spotify.com/track/$cleanId",
+                        sourceType = "spotify-catalog",
+                        sourceLabel = "Spotify"
+                    )
+                }
+            } else {
+                oeConn.disconnect()
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun discoverSpotifyIdsFromWebSearch(
+        sitePath: String,
+        query: String,
+        idPattern: Regex,
+        limit: Int
+    ): List<String> {
+        val discovered = LinkedHashSet<String>()
+        val encStrict = URLEncoder.encode("site:$sitePath $query", "UTF-8")
+        val encBroad = URLEncoder.encode("$sitePath $query", "UTF-8")
+        val searchUrls = listOf(
+            "https://lite.duckduckgo.com/lite/?q=$encStrict",
+            "https://html.duckduckgo.com/html/?q=$encStrict",
+            "https://www.bing.com/search?q=$encStrict",
+            "https://lite.duckduckgo.com/lite/?q=$encBroad"
+        )
+        for (endpoint in searchUrls) {
+            if (discovered.size >= limit) break
+            runCatching {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4500
+                    readTimeout = 4500
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "text/html")
+                }
+                if (conn.responseCode in 200..299) {
+                    val html = conn.inputStream.bufferedReader().use { it.readText() }
+                    idPattern.findAll(html).forEach { m ->
+                        val pid = m.groupValues[1]
+                        if (pid.isNotBlank()) discovered.add(pid)
+                    }
+                }
+                conn.disconnect()
+            }
+            if (discovered.size >= limit) break
+        }
+        return discovered.take(limit)
+    }
+
+    /**
+     * Keyless live Spotify track discovery: finds public open.spotify.com/track/{id}
+     * results matching [query] and hydrates each via Spotify's public embed/oEmbed endpoints.
+     */
+    suspend fun searchPublicSpotifyTracks(
+        query: String,
+        limit: Int = 8
+    ): List<Song> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+
+        extractSpotifyTrackId(clean)?.let { directTrackId ->
+            val single = fetchEmbedTrack(directTrackId)
+            return@withContext if (single != null) listOf(single) else emptyList()
+        }
+
+        val idPattern = Regex(
+            """open\.spotify\.com(?:%2F|/)(?:intl-[a-z-]+(?:%2F|/))?(?:embed(?:%2F|/))?track(?:%2F|/)([a-zA-Z0-9]{20,24})""",
+            RegexOption.IGNORE_CASE
+        )
+        val trackIds = discoverSpotifyIdsFromWebSearch(
+            sitePath = "open.spotify.com/track",
+            query = clean,
+            idPattern = idPattern,
+            limit = limit.coerceIn(2, 12)
+        )
+        if (trackIds.isEmpty()) return@withContext emptyList()
+
+        coroutineScope {
+            trackIds.map { tid ->
+                async { fetchEmbedTrack(tid) }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    /**
+     * Keyless live Spotify playlist discovery: finds public open.spotify.com/playlist/{id}
+     * results matching [query] and hydrates each via Spotify's public embed endpoint.
+     */
+    suspend fun searchPublicSpotifyPlaylists(
+        query: String,
+        limit: Int = 6
+    ): List<ExtractedSpotifyPlaylist> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+
+        // Direct Spotify link / ID fast-path
+        resolvePlaylistIdFromInput(clean)?.let { directId ->
+            val one = fetchEmbedPlaylist(directId)
+            return@withContext if (one != null) listOf(one) else emptyList()
+        }
+
+        val idPattern = Regex(
+            """open\.spotify\.com(?:%2F|/)(?:intl-[a-z-]+(?:%2F|/))?(?:embed(?:%2F|/))?playlist(?:%2F|/)([a-zA-Z0-9]{20,24})""",
+            RegexOption.IGNORE_CASE
+        )
+        val discoveredIds = discoverSpotifyIdsFromWebSearch(
+            sitePath = "open.spotify.com/playlist",
+            query = clean,
+            idPattern = idPattern,
+            limit = limit.coerceIn(2, 12)
+        )
+        if (discoveredIds.isEmpty()) return@withContext emptyList()
+
+        coroutineScope {
+            discoveredIds.take(limit).map { pid ->
+                async { fetchEmbedPlaylist(pid) }
+            }.awaitAll().filterNotNull()
         }
     }
 }

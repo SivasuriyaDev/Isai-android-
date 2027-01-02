@@ -192,7 +192,7 @@ class GaanaService {
 
         val langLower = cand.language.trim().lowercase(Locale.US)
         val reqLang = targetLanguage?.trim()?.lowercase(Locale.US)?.takeIf {
-            it.isNotBlank() && it != "all" && it != "any"
+            it.isNotBlank() && it != "all" && it != "any" && it != "global"
         }
         val candExplicitLangTag = TamilMatching.extractExplicitLanguageTag(cand.title)
         if (reqLang != null) {
@@ -804,9 +804,7 @@ class GaanaService {
         val out = ArrayList<Song>()
         for (c in candidates) {
             val cLang = c.language.trim().lowercase(Locale.US)
-            if (reqLang == "all") {
-                if (cLang.isNotBlank() && cLang !in SUPPORTED_LANGUAGES) continue
-            } else {
+            if (reqLang != "all" && reqLang != "any" && reqLang != "global") {
                 if (cLang.isNotBlank() && !cLang.equals(reqLang, ignoreCase = true)) continue
             }
             val lowerTitle = c.title.lowercase(Locale.US)

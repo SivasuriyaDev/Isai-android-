@@ -80,6 +80,7 @@ class PlaybackController(
     private var lastSavedPosMs = -1L
     private var lastPosSavedAtMs = 0L
     private var lastPositionEmitAtMs = 0L
+    private var preQueuedForSongId: String? = null
 
     private val wakeLock: PowerManager.WakeLock? by lazy {
         runCatching {
@@ -113,6 +114,7 @@ class PlaybackController(
             val snap = soundEngine.snapshot.value
             val dur = snap.durationMs.takeIf { it > 0L } ?: (nextSong.durationSec * 1000L)
 
+            preQueuedForSongId = null
             retryCountForSongId = null
             retryAttempts = 0
             consecutiveAutoSkips = 0
@@ -140,7 +142,10 @@ class PlaybackController(
                 )
             }
 
-            preQueueUpcomingTrack()
+            if (isWithinPreQueueWindow(nextSong, 0L, dur)) {
+                preQueuedForSongId = nextSong.id
+                preQueueUpcomingTrack()
+            }
         }
 
         override fun onPlaybackCompleted() {
@@ -247,14 +252,33 @@ class PlaybackController(
                 }
                 wasPlaying = isPlayingNow
 
-                _state.update { cur ->
-                    val nextDuration = snap.durationMs.takeIf { it > 0L } ?: cur.durationMs
-                    cur.copy(
-                        isPlaying = isPlayingNow,
-                        isBuffering = isBufferingNow,
-                        durationMs = nextDuration,
-                        playbackError = if (snap.state == PlaybackState.PLAYING) null else cur.playbackError
-                    )
+                val curUiState = _state.value
+                val nextDuration = snap.durationMs.takeIf { it > 0L } ?: curUiState.durationMs
+                val nextError = if (snap.state == PlaybackState.PLAYING) null else curUiState.playbackError
+                if (curUiState.isPlaying != isPlayingNow ||
+                    curUiState.isBuffering != isBufferingNow ||
+                    curUiState.durationMs != nextDuration ||
+                    curUiState.playbackError != nextError
+                ) {
+                    _state.update { cur ->
+                        val resolvedDur = snap.durationMs.takeIf { it > 0L } ?: cur.durationMs
+                        cur.copy(
+                            isPlaying = isPlayingNow,
+                            isBuffering = isBufferingNow,
+                            durationMs = resolvedDur,
+                            playbackError = if (snap.state == PlaybackState.PLAYING) null else cur.playbackError
+                        )
+                    }
+                }
+
+                // Lazy next-track preloading: defer resolving & buffering next stream until trailing ~22s + crossfade
+                val curSong = _state.value.currentSong
+                if (isPlayingNow && curSong != null && snap.currentTrack?.id == curSong.id &&
+                    preQueuedForSongId != curSong.id &&
+                    isWithinPreQueueWindow(curSong, pos, nextDuration)
+                ) {
+                    preQueuedForSongId = curSong.id
+                    preQueueUpcomingTrack()
                 }
             }
         }
@@ -296,6 +320,7 @@ class PlaybackController(
     fun setUiForeground(foreground: Boolean) {
         if (isUiForeground == foreground) return
         isUiForeground = foreground
+        soundEngine.setMonitorInteractive(foreground = foreground, fullPlayer = isFullPlayerVisible)
         val pos = soundEngine.snapshot.value.positionMs.coerceAtLeast(0L)
         if (pos > 0L) lastKnownGoodPositionMs = pos
         _positionMs.value = pos
@@ -305,7 +330,9 @@ class PlaybackController(
     }
 
     fun setFullPlayerVisible(visible: Boolean) {
+        if (isFullPlayerVisible == visible) return
         isFullPlayerVisible = visible
+        soundEngine.setMonitorInteractive(foreground = isUiForeground, fullPlayer = visible)
         if (visible && isUiForeground) {
             _positionMs.value = soundEngine.snapshot.value.positionMs.coerceAtLeast(0L)
         }
@@ -334,7 +361,7 @@ class PlaybackController(
             updated.gaplessEnabled != prev.gaplessEnabled ||
             updated.skipSilenceEnabled != prev.skipSilenceEnabled
         ) {
-            preQueueUpcomingTrack()
+            maybeRefreshPreQueue()
         }
         scope.launch(Dispatchers.IO) {
             prefsStore.saveSoundEngineConfig(updated)
@@ -482,12 +509,12 @@ class PlaybackController(
             }
             s.copy(shuffleEnabled = nextShuffle, queue = nextQueue)
         }
-        preQueueUpcomingTrack()
+        maybeRefreshPreQueue()
     }
 
     fun setRepeatMode(mode: RepeatMode) {
         _state.update { it.copy(repeatMode = mode) }
-        preQueueUpcomingTrack()
+        maybeRefreshPreQueue()
     }
 
     fun cycleRepeatMode() {
@@ -499,7 +526,7 @@ class PlaybackController(
             }
             s.copy(repeatMode = nextMode)
         }
-        preQueueUpcomingTrack()
+        maybeRefreshPreQueue()
     }
 
     fun addToQueue(song: Song) {
@@ -510,7 +537,7 @@ class PlaybackController(
                 originalQueue = s.originalQueue + song
             )
         }
-        preQueueUpcomingTrack()
+        maybeRefreshPreQueue()
     }
 
     private fun shuffleWithCurrentFirst(current: Song, base: List<Song>): List<Song> {
@@ -574,6 +601,24 @@ class PlaybackController(
             _positionMs.value = 0L
             _state.update { it.copy(isPlaying = false, isBuffering = false) }
             soundEngine.seekTo(0L)
+        }
+    }
+
+    private fun isWithinPreQueueWindow(song: Song, positionMs: Long, durationMs: Long): Boolean {
+        val effectiveDurationMs = durationMs.takeIf { it > 0L } ?: (song.durationSec * 1000L)
+        if (effectiveDurationMs <= 0L) return false
+        val crossfadeMs = soundEngine.config.value.crossfadeSeconds * 1000L
+        val leadWindowMs = (crossfadeMs + 22_000L).coerceAtLeast(22_000L)
+        return (effectiveDurationMs - positionMs) <= leadWindowMs
+    }
+
+    private fun maybeRefreshPreQueue() {
+        val cur = _state.value.currentSong ?: return
+        val snap = soundEngine.snapshot.value
+        val dur = snap.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
+        if (preQueuedForSongId == cur.id || isWithinPreQueueWindow(cur, snap.positionMs, dur)) {
+            preQueuedForSongId = cur.id
+            preQueueUpcomingTrack()
         }
     }
 
@@ -705,13 +750,18 @@ class PlaybackController(
                     )
                 }
 
+                preQueuedForSongId = null
                 soundEngine.playTrack(
                     track = buildAudioTrackItem(resolved),
                     autoPlay = autoPlay,
                     initialPositionMs = initialSeekMs.coerceAtLeast(0L)
                 )
 
-                preQueueUpcomingTrack()
+                val trackDur = (resolved.durationSec * 1000L).coerceAtLeast(0L)
+                if (trackDur > 0L && isWithinPreQueueWindow(resolved, initialSeekMs, trackDur)) {
+                    preQueuedForSongId = resolved.id
+                    preQueueUpcomingTrack()
+                }
             } finally {
                 releaseTransitionWakeLock()
             }
